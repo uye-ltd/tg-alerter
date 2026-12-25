@@ -24,6 +24,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM ${PYTHON_IMAGE} AS production
 LABEL org.opencontainers.image.description="Grafana alerts to a Telegram chat" \
       org.opencontainers.image.licenses="MIT"
+# Apply Alpine security fixes that the pinned base image does not include yet.
+RUN apk upgrade --no-cache
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
