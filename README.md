@@ -1,0 +1,105 @@
+# tg-alerter
+
+Receives Grafana alert webhooks and posts them to one Telegram chat.
+
+- One message per alert group (`groupKey`). Changes and resolution edit that message; resolved alerts are struck through and marked ✅. A group that fires again after resolving gets a new message.
+- State is kept in memory. After a restart, or when Telegram refuses an edit, a new message is sent.
+- A repeated identical payload sends nothing.
+- It only sends: no polling, commands or handlers.
+
+## Endpoints
+
+| Route | Purpose |
+| --- | --- |
+| `POST /grafana` | Grafana webhook, authenticated with `Authorization: Bearer <secret>` |
+| `GET /live` | Process liveness |
+| `GET /ready` | Telegram accepted the bot token at the last check (cached for `TG_ALERTER_READINESS_CACHE_TTL` seconds) |
+| `GET /metrics` | Prometheus metrics |
+
+`POST /grafana` answers 200 (`sent`, `edited` or `unchanged`), 400 (invalid body), 401, 413 (body above `TG_ALERTER_MAX_BODY_BYTES`), 502 (Telegram failed) or 503 with `Retry-After` (Telegram flood limit longer than `TG_ALERTER_MAX_RETRY_WAIT`).
+
+## Run
+
+```bash
+uv sync --all-groups --locked
+uv run pre-commit install
+cp .env.example .env    # set the three required values
+uv run poe serve        # http://127.0.0.1:8000
+```
+
+Or in Docker, published on `127.0.0.1:8026`:
+
+```bash
+docker compose up -d --build
+```
+
+## Credentials
+
+### `TG_ALERTER_BOT_TOKEN`
+
+1. Open [@BotFather](https://t.me/BotFather) in Telegram and send `/newbot`.
+2. Enter a display name and a username ending in `bot`.
+3. Copy the token (`123456:ABC...`) into `.env` or the deployment secrets.
+4. To rotate a leaked token, send `/revoke` to BotFather and update the value.
+
+### `TG_ALERTER_CHAT_ID`
+
+1. Add the bot to the group, or to the channel as an administrator that can post.
+2. Send a message in the chat that mentions the bot, or a command such as `/start@your_bot`.
+3. Run the following and read `message.chat.id` (`channel_post.chat.id` for a channel). Group IDs are negative; supergroup and channel IDs start with `-100`.
+
+   ```bash
+   curl "https://api.telegram.org/bot$TG_ALERTER_BOT_TOKEN/getUpdates"
+   ```
+
+4. For a forum topic, also set `TG_ALERTER_MESSAGE_THREAD_ID` to the `message_thread_id` of a message sent in that topic.
+
+If the result is empty, remove the bot from the chat, add it again and repeat.
+
+### `TG_ALERTER_WEBHOOK_SECRET`
+
+1. Generate it with `openssl rand -hex 32` (at least 16 printable ASCII characters, no spaces).
+2. Set it for the service.
+3. In Grafana, create a Webhook contact point with URL `http://tg-alerter:8000/grafana`, leave the scheme as `Bearer` and put the secret in "Authorization Header Credentials".
+4. To rotate it, change both sides.
+
+Keep `.env` and secrets untracked.
+
+## Try it
+
+```bash
+curl -i http://127.0.0.1:8000/grafana \
+  -H "Authorization: Bearer $TG_ALERTER_WEBHOOK_SECRET" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "groupKey": "{}/{}:{alertname=\"StreamDown\"}",
+    "status": "firing",
+    "alerts": [{
+      "status": "firing",
+      "labels": {"alertname": "StreamDown", "service": "uyecast"},
+      "annotations": {"summary": "uyecast stopped producing the stream"},
+      "startsAt": "2026-01-01T12:00:00Z",
+      "generatorURL": "http://localhost:3000/alerting/list"
+    }]
+  }'
+```
+
+Repeat with both `status` values set to `resolved` to edit the message. Use port 8026 for the Compose run.
+
+## Grafana notes
+
+Only Grafana-managed alert rules reach Grafana contact points; Prometheus data source-managed rules do not. Grafana does not retry a failed webhook immediately; it notifies again at the next group evaluation (`group_interval`).
+
+## Development
+
+```bash
+uv run poe check    # format, lint, import contracts, types, tests with 95% coverage
+uv run poe audit
+uv run --group docs properdocs build --strict
+```
+
+See [architecture](docs/architecture.md), [deployment](docs/deployment.md) and [observability](docs/observability.md). Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
+
+## Release
+
+A push to `main` runs `.github/workflows/deploy.yml`: CI, build of `ghcr.io/uye-ltd/tg-alerter:<sha>`, keyless cosign signature, then promotion to `latest`. The signature identity is `https://github.com/uye-ltd/tg-alerter/.github/workflows/deploy.yml@refs/heads/main`.

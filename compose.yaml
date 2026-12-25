@@ -1,0 +1,26 @@
+# Local run. The server manifest lives in infra-ansible.
+services:
+  tg-alerter:
+    build: .
+    image: ${IMAGE_REF:-tg-alerter:dev}
+    init: true
+    env_file: .env
+    environment:
+      TG_ALERTER_HTTP_HOST: 0.0.0.0
+      TG_ALERTER_HTTP_PORT: 8000
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8026}:8000"
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

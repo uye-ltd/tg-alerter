@@ -1,0 +1,62 @@
+import re
+from pathlib import Path
+from typing import Final
+
+import pytest
+from pydantic import SecretStr, ValidationError
+
+from app.config import Settings, load_settings
+from app.config.settings import env_fields
+
+ENV_EXAMPLE: Final[Path] = Path(__file__).parents[2] / ".env.example"
+
+
+def set_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TG_ALERTER_BOT_TOKEN", "42:TEST")
+    monkeypatch.setenv("TG_ALERTER_CHAT_ID", "-100")
+    monkeypatch.setenv("TG_ALERTER_WEBHOOK_SECRET", "0123456789abcdef")
+
+
+def test_defaults_and_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_required(monkeypatch)
+
+    loaded = load_settings()
+
+    assert loaded.http_port == 8000
+    assert loaded.message_thread_id is None
+    assert loaded.resolved_log_format == "console"
+    assert "42:TEST" not in repr(loaded)
+    assert "0123456789abcdef" not in repr(loaded)
+
+
+def test_process_environment_overrides_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_required(monkeypatch)
+    Path(".env").write_text("TG_ALERTER_NAME=From file\nTG_ALERTER_HTTP_PORT=9000\n")
+    monkeypatch.setenv("TG_ALERTER_NAME", "From process")
+
+    loaded = Settings()
+
+    assert loaded.name == "From process"
+    assert loaded.http_port == 9000
+
+
+def test_explicit_log_format_and_production_default(settings: Settings) -> None:
+    assert settings.resolved_log_format == "json"
+    assert settings.model_copy(update={"log_format": "console"}).resolved_log_format == "console"
+
+
+@pytest.mark.parametrize("secret", ["", "short", "with space 0123456789", "ключ-0123456789abc"])
+def test_weak_webhook_secrets_are_rejected(secret: str) -> None:
+    with pytest.raises(ValidationError, match="TG_ALERTER_WEBHOOK_SECRET"):
+        Settings(bot_token=SecretStr("42:TEST"), chat_id=1, webhook_secret=SecretStr(secret))
+
+
+def test_every_setting_is_in_env_example_and_described() -> None:
+    documented = set(
+        re.findall(r"^#?\s*(TG_ALERTER_[A-Z0-9_]+)=", ENV_EXAMPLE.read_text(), re.MULTILINE)
+    )
+
+    fields = dict(env_fields())
+
+    assert documented == set(fields)
+    assert all(field.description for field in fields.values())
