@@ -12,6 +12,7 @@ Receives Grafana alert webhooks and posts them to one Telegram chat.
   - "Mute 1h" and "Mute till 09:00" (`TG_ALERTER_TIMEZONE`, UTC by default) make the alerts that are firing now silent until then, also if they resolve and fire again. Messages still arrive. The latest press decides; there is no unmute button.
   - An alert that joins the group later is neither taken nor muted.
   - Anyone in the chat can press the buttons.
+- With `TG_ALERTER_HEARTBEAT_URL` set, the service is part of a dead man's switch: an external monitor alerts people when the pings stop. See [heartbeat](#heartbeat).
 - The bot must have no webhook and no other consumer of `getUpdates`, including a second instance of this service. See [deployment](docs/deployment.md#single-instance).
 
 ## Endpoints
@@ -19,11 +20,52 @@ Receives Grafana alert webhooks and posts them to one Telegram chat.
 | Route | Purpose |
 | --- | --- |
 | `POST /grafana` | Grafana webhook, authenticated with `Authorization: Bearer <secret>` |
+| `POST /heartbeat` | Ping the external monitor while Telegram is reachable; same authentication, body ignored |
 | `GET /live` | Process liveness |
-| `GET /ready` | Telegram accepted the bot token at the last check (cached for `TG_ALERTER_READINESS_CACHE_TTL` seconds) |
+| `GET /ready` | Telegram accepted the token and returned the chat (`getChat`) at the last check (cached for `TG_ALERTER_READINESS_CACHE_TTL` seconds); it does not prove the right to post there |
 | `GET /metrics` | Prometheus metrics |
 
 `POST /grafana` answers 200 (`sent`, `edited`, `reminded` or `unchanged`; an edit with a reply is `edited`), 400 (invalid body), 401, 413 (body above `TG_ALERTER_MAX_BODY_BYTES`), 502 (Telegram failed) or 503 with `Retry-After` (Telegram flood limit longer than `TG_ALERTER_MAX_RETRY_WAIT`).
+
+`POST /heartbeat` answers 200 (`ok`), 401, 404 (`TG_ALERTER_HEARTBEAT_URL` is unset), 413, 502 (the monitor failed or did not answer with 2xx) or 503 (Telegram is not reachable, so no ping was sent).
+
+## Heartbeat
+
+A broken alerting chain is silent. To notice it, Prometheus keeps one alert firing all the time, Alertmanager posts it to `POST /heartbeat`, and the service pings an external monitor such as [healthchecks.io](https://healthchecks.io), which alerts people when the pings stop. See [`TG_ALERTER_HEARTBEAT_URL`](#tg_alerter_heartbeat_url) for the monitor.
+
+The service does not ping on its own: pings come only when something posts to `/heartbeat`. A rule and a route for it:
+
+```yaml
+# Prometheus rule
+groups:
+  - name: meta
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+```
+
+```yaml
+# Alertmanager
+route:
+  routes:
+    - matchers: ['alertname="Watchdog"']
+      receiver: tg-alerter-heartbeat
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 5m
+receivers:
+  - name: tg-alerter-heartbeat
+    webhook_configs:
+      - url: http://tg-alerter:8000/heartbeat
+        send_resolved: false
+        http_config:
+          authorization:
+            credentials_file: /etc/alertmanager/tg-alerter-secret  # the webhook secret
+```
+
+Put the route before any route that also matches `Watchdog`, so that the alert is not posted to the chat.
+
+A ping shows that the chain up to the service works and that `getChat` succeeded within the last `TG_ALERTER_READINESS_CACHE_TTL` seconds. It does not show that the bot may post in the chat (for example, a channel where it is no longer an administrator), and a public chat can be read by a bot that has left it.
 
 ## Run
 
@@ -72,6 +114,15 @@ If the result is empty, remove the bot from the chat, add it again and repeat. T
 2. Set it for the service.
 3. In Grafana, create a Webhook contact point with URL `http://tg-alerter:8000/grafana`, leave the scheme as `Bearer` and put the secret in "Authorization Header Credentials".
 4. To rotate it, change both sides.
+
+### `TG_ALERTER_HEARTBEAT_URL`
+
+Optional. The URL is a secret: anyone who has it can keep the check green.
+
+1. Create a check in [healthchecks.io](https://healthchecks.io) or a compatible monitor, with a period of 10 minutes and a grace time of 10 minutes.
+2. Let the monitor notify through a channel that depends neither on this bot nor on this server, such as email.
+3. Copy the ping URL into `.env` or the deployment secrets and restart the service.
+4. To rotate a leaked URL, create a new check or a new ping URL, update the value, restart and delete the old one.
 
 Keep `.env` and secrets untracked.
 

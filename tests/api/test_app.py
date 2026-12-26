@@ -202,7 +202,7 @@ async def test_operational_endpoints_cache_readiness(
     async with client.get("/metrics") as response:
         assert "tg_alerter_telegram_messages_total" in await response.text()
 
-    assert [method for method, _ in telegram.calls] == ["getMe"]
+    assert [method for method, _ in telegram.calls] == ["getChat"]
 
 
 async def test_rejected_token_affects_only_readiness(

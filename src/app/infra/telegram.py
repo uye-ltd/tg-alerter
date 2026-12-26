@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
 from typing import Final, final
 
@@ -33,6 +34,14 @@ BUTTONS: Final[InlineKeyboardMarkup] = InlineKeyboardMarkup(
         [_button("Mute 1h", "mute:1h"), _button("Mute till 09:00", "mute:morning")],
     ]
 )
+
+
+def _succeeded(content: str) -> bool:
+    """Tell whether a response that Aiogram could not decode reports success."""
+    try:
+        return json.loads(content)["ok"] is True
+    except ValueError, TypeError, KeyError, RecursionError:
+        return False
 
 
 @final
@@ -108,8 +117,13 @@ class TelegramGateway:
                 raise EditRejectedError(error.message) from None
 
     async def check(self) -> None:
-        """Verify that the Bot API accepts the token."""
-        await self._bot.get_me(request_timeout=self._request_timeout)
+        """Verify that the Bot API accepts the token and shows the chat to the bot."""
+        try:
+            await self._bot.get_chat(self._chat_id, request_timeout=self._request_timeout)
+        except ClientDecodeError as error:
+            # Only success matters here, not fields that a newer Bot API may have changed.
+            if not _succeeded(error.data):
+                raise
 
     async def _call[T](self, request: Callable[[], Awaitable[T]]) -> T:
         """Run a request, waiting out one short flood limit; errors carry no URL or content."""

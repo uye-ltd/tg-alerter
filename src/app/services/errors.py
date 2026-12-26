@@ -12,3 +12,7 @@ class DeliveryError(ServiceError):
 
 class EditRejectedError(ServiceError):
     """Telegram refuses to edit this message, so retrying the edit cannot help."""
+
+
+class MonitorError(ServiceError):
+    """The heartbeat monitor did not accept a ping."""

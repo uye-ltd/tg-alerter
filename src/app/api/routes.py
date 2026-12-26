@@ -1,5 +1,7 @@
 import hmac
 import math
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Final
 
 import structlog
@@ -9,10 +11,19 @@ from pydantic import ValidationError
 
 from app.api.schemas import GrafanaWebhook
 from app.container import AppContainer
-from app.core.metrics import ALERTS_RECEIVED, TELEGRAM_MESSAGES
+from app.core.metrics import ALERTS_RECEIVED, HEARTBEATS, TELEGRAM_MESSAGES
 from app.services.errors import DeliveryError
+from app.services.heartbeat import HeartbeatOutcome
 
 CONTAINER: Final[web.AppKey[AppContainer]] = web.AppKey("container", AppContainer)
+
+
+HEARTBEAT_ERRORS: Final[Mapping[HeartbeatOutcome, tuple[int, str]]] = MappingProxyType(
+    {
+        "telegram_unavailable": (503, "telegram unavailable"),
+        "monitor_failed": (502, "monitor failed"),
+    }
+)
 
 
 def _authorized(request: web.Request) -> bool:
@@ -24,14 +35,18 @@ def _authorized(request: web.Request) -> bool:
     )
 
 
+def _unauthorized() -> web.Response:
+    return web.json_response(
+        {"error": "unauthorized"},
+        status=401,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 async def grafana(request: web.Request) -> web.Response:
     """Deliver one Grafana notification to Telegram."""
     if not _authorized(request):
-        return web.json_response(
-            {"error": "unauthorized"},
-            status=401,
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        return _unauthorized()
 
     body = await request.read()
     try:
@@ -73,13 +88,33 @@ async def grafana(request: web.Request) -> web.Response:
     return web.json_response({"status": delivery})
 
 
+async def heartbeat(request: web.Request) -> web.Response:
+    """Ping the external monitor for a heartbeat of the alert sender."""
+    if not _authorized(request):
+        return _unauthorized()
+
+    use_case = request.app[CONTAINER].heartbeat
+    if use_case is None:
+        return web.json_response({"error": "heartbeat is not configured"}, status=404)
+
+    # The body is ignored; reading it applies the size limit.
+    await request.read()
+    outcome = await use_case.beat()
+    HEARTBEATS.labels(outcome=outcome).inc()
+
+    if outcome == "ok":
+        return web.json_response({"status": "ok"})
+    status, message = HEARTBEAT_ERRORS[outcome]
+    return web.json_response({"error": message}, status=status)
+
+
 async def live(_: web.Request) -> web.Response:
     """Report that the process and HTTP server are alive."""
     return web.json_response({"status": "ok"})
 
 
 async def ready(request: web.Request) -> web.Response:
-    """Report whether Telegram accepted the token at the last cached check."""
+    """Report whether Telegram showed the chat to the bot at the last cached check."""
     healthy = await request.app[CONTAINER].readiness.is_ready()
     status = "ok" if healthy else "unavailable"
     return web.json_response(
@@ -98,6 +133,7 @@ def create_http_app(container: AppContainer) -> web.Application:
     app = web.Application(client_max_size=container.settings.max_body_bytes)
     app[CONTAINER] = container
     app.router.add_post("/grafana", grafana)
+    app.router.add_post("/heartbeat", heartbeat)
     app.router.add_get("/live", live)
     app.router.add_get("/ready", ready)
     app.router.add_get("/metrics", metrics)

@@ -1,10 +1,13 @@
 import logging
 import sys
-from typing import Literal
+from typing import Final, Literal
 
 import structlog
 from opentelemetry import trace
 from structlog.types import EventDict, WrappedLogger
+
+# These log request URLs, and the heartbeat URL is a secret.
+URL_LOGGERS: Final[tuple[str, ...]] = ("httpx", "httpcore")
 
 
 def add_trace_context(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
@@ -38,6 +41,8 @@ def configure_logging(level: str, fmt: Literal["json", "console"] = "json") -> N
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(formatter)
     logging.basicConfig(level=level, handlers=[handler], force=True)
+    for name in URL_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
     structlog.configure(
         processors=[*shared_processors, structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
         logger_factory=structlog.stdlib.LoggerFactory(),

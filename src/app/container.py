@@ -4,6 +4,7 @@ from typing import final
 from opentelemetry.trace import Tracer
 
 from app.config import Settings
+from app.services.heartbeat import Heartbeat
 from app.services.notifier import AlertNotifier
 from app.services.readiness import Readiness
 
@@ -16,4 +17,5 @@ class AppContainer:
     settings: Settings
     notifier: AlertNotifier
     readiness: Readiness
+    heartbeat: Heartbeat | None
     tracer: Tracer

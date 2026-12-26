@@ -1,19 +1,19 @@
 # Architecture
 
-The HTTP interface validates a Grafana notification, the services decide whether to send, edit, reply or skip a message, and infrastructure talks to the Bot API. Button presses arrive by long polling and pass through the same services.
+The HTTP interface validates a Grafana notification, the services decide whether to send, edit, reply or skip a message, and infrastructure talks to the Bot API. Button presses arrive by long polling and pass through the same services. A heartbeat of the alert sender is passed on to an external monitor.
 
 ## Layers
 
 | Layer | Location | Responsibility |
 | --- | --- | --- |
-| Services | `app/services/` | Alert types, message rendering, delivery and button rules, readiness, errors and ports |
+| Services | `app/services/` | Alert types, message rendering, delivery and button rules, readiness, heartbeat, errors and ports |
 | HTTP interface | `app/api/` | Webhook models, authentication, routes and status codes |
-| Infrastructure | `app/infra/` | Telegram and SQLite adapters for the service ports, polling for button presses |
+| Infrastructure | `app/infra/` | Telegram, SQLite and monitor adapters for the service ports, polling for button presses |
 | Composition | `app/main.py`, `app/container.py` | Per-application ownership and cleanup |
 | Configuration | `app/config/` | Typed settings |
 | Operations | `app/core/` | Logs, metrics and optional traces |
 
-Dependencies follow **HTTP interface → services ← infrastructure**. Services import no Aiogram, aiohttp, Pydantic or settings. `uv run poe lint-imports` enforces the contracts in `pyproject.toml`.
+Dependencies follow **HTTP interface → services ← infrastructure**. Services import no Aiogram, aiohttp, httpx, Pydantic or settings. `uv run poe lint-imports` enforces the contracts in `pyproject.toml`.
 
 ## Delivery
 
@@ -57,9 +57,14 @@ The message of a firing group has the buttons "Take it", "Mute 1h" and "Mute til
 
 `UpdatePoller` requests one update at a time, so that an update that cannot be decoded is skipped alone. Presses from other chats are answered without text. After a failure it waits 5 seconds, or `retry_after` if that is longer, and polls again.
 
+## Heartbeat
+
+`Heartbeat` asks `Readiness` for its cached `getChat` result and, when it succeeds, calls the `Monitor` port. `HttpMonitor` sends one GET without following redirects, ignores proxy variables of the environment and gives up after 5 seconds, so an answer takes at most `TG_ALERTER_READINESS_TIMEOUT` plus 5 seconds. The cache (60 seconds by default) is short against a heartbeat every 5 minutes. Without `TG_ALERTER_HEARTBEAT_URL` there is no monitor client and `POST /heartbeat` answers 404.
+
 ## Errors
 
 | Error | Raised when | Response |
 | --- | --- | --- |
 | `DeliveryError` | Telegram did not accept the request | 502, or 503 with `Retry-After` |
 | `EditRejectedError` | Telegram refuses to edit a message | A new message is sent |
+| `MonitorError` | The heartbeat monitor did not accept a ping | 502 |

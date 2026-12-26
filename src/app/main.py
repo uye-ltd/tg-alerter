@@ -15,9 +15,11 @@ from app.config import Settings, load_settings
 from app.container import AppContainer
 from app.core.logging import configure_logging
 from app.core.telemetry import configure_tracing
+from app.infra.heartbeat import HttpMonitor
 from app.infra.storage import SqliteDeliveryStore
 from app.infra.telegram import TelegramGateway
 from app.infra.updates import UpdatePoller
+from app.services.heartbeat import Heartbeat
 from app.services.notifier import AlertNotifier
 from app.services.presses import ButtonPresses
 from app.services.readiness import Readiness
@@ -33,7 +35,7 @@ def create_bot(settings: Settings) -> Bot:
 
 @final
 class AlerterApplication:
-    """Own one bot client, delivery store, HTTP server and polling task."""
+    """Own one bot client, monitor client, delivery store, HTTP server and polling task."""
 
     def __init__(self, settings: Settings, bot: Bot | None = None) -> None:
         self.settings = settings
@@ -50,10 +52,17 @@ class AlerterApplication:
         self._store = None
         if settings.state_path is not None:
             self._store = SqliteDeliveryStore(settings.state_path)
+        readiness = Readiness(gateway, settings.readiness_timeout, settings.readiness_cache_ttl)
+        self._monitor = None
+        heartbeat = None
+        if settings.heartbeat_url is not None:
+            self._monitor = HttpMonitor(settings.heartbeat_url.get_secret_value())
+            heartbeat = Heartbeat(readiness, self._monitor)
         self.container = AppContainer(
             settings=settings,
             notifier=AlertNotifier(gateway, settings.remind_interval, store=self._store),
-            readiness=Readiness(gateway, settings.readiness_timeout, settings.readiness_cache_ttl),
+            readiness=readiness,
+            heartbeat=heartbeat,
             tracer=(self._provider or trace.NoOpTracerProvider()).get_tracer("app.api"),
         )
         presses = ButtonPresses(self.container.notifier, ZoneInfo(settings.timezone))
@@ -100,6 +109,8 @@ class AlerterApplication:
         finally:
             if self._store is not None:
                 self._store.close()
+            if self._monitor is not None:
+                await self._monitor.close()
             await self.bot.session.close()
             if self._provider is not None:
                 self._provider.shutdown()

@@ -103,23 +103,19 @@ class FakeTelegram:
             return web.json_response(body, status=code)
 
         result: dict[str, object]
-        if method == "getMe":
+        if method == "getChat":
             result = {
-                "id": 42,
-                "is_bot": True,
-                "first_name": "Alerter",
-                "can_join_groups": False,
-                "can_read_all_group_messages": False,
-                "supports_guest_queries": False,
-                "supports_inline_queries": False,
-                "needs_inline_query_location": False,
-                "can_connect_to_business": False,
-                "has_main_web_app": False,
-                "has_topics_enabled": False,
-                "allows_users_to_create_topics": False,
-                "has_topic_sidebar": False,
-                "can_manage_bots": False,
-                "supports_join_request_queries": False,
+                "id": int(data["chat_id"]),
+                "type": "supergroup",
+                "accent_color_id": 0,
+                "max_reaction_count": 11,
+                "accepted_gift_types": {
+                    "unlimited_gifts": False,
+                    "limited_gifts": False,
+                    "unique_gifts": False,
+                    "premium_subscription": False,
+                    "gifts_from_channels": False,
+                },
             }
         elif method == "answerCallbackQuery":
             return web.json_response({"ok": True, "result": True})
@@ -145,6 +141,43 @@ async def fake_telegram() -> AsyncIterator[FakeTelegram]:
             yield fake
         finally:
             fake.close()
+
+
+@final
+class FakeMonitor:
+    """A loopback heartbeat monitor that records pings and answers as told."""
+
+    def __init__(self) -> None:
+        self.url = ""
+        self.pings: list[str] = []
+        self.status = 200
+        self.headers: dict[str, str] = {}
+        # Cleared to hold the answers until shutdown.
+        self.responding = asyncio.Event()
+        self.responding.set()
+
+    async def handle(self, request: web.Request) -> web.Response:
+        """Record a ping and answer it."""
+        self.pings.append(request.path_qs)
+        await self.responding.wait()
+        return web.Response(status=self.status, headers=self.headers, text="OK")
+
+
+@asynccontextmanager
+async def fake_monitor() -> AsyncIterator[FakeMonitor]:
+    """Serve a fake monitor on a loopback port."""
+    fake = FakeMonitor()
+    app = web.Application()
+    app.router.add_get("/{path:.*}", fake.handle)
+    # An access log would put the secret path into the captured output.
+    server = TestServer(app)
+    await server.start_server(access_log=None)
+    async with server:
+        fake.url = str(server.make_url("/ping/secret-check-id"))
+        try:
+            yield fake
+        finally:
+            fake.responding.set()
 
 
 def press(

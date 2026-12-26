@@ -102,3 +102,39 @@ def test_every_setting_is_in_env_example_and_described() -> None:
 
     assert documented == set(fields)
     assert all(field.description for field in fields.values())
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "secret-check-id",
+        "ftp://example.com/secret-check-id",
+        "https:///secret-check-id",
+        "https://[secret-check-id",
+        "https://example.com:port/secret-check-id",
+        "https://example.com/secret-check-id\n",
+    ],
+)
+def test_unusable_heartbeat_urls_are_rejected_without_echoing_them(
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+) -> None:
+    set_required(monkeypatch)
+    monkeypatch.setenv("TG_ALERTER_HEARTBEAT_URL", url)
+
+    with pytest.raises(ValidationError, match="TG_ALERTER_HEARTBEAT_URL must be") as raised:
+        load_settings()
+
+    assert "secret-check-id" not in str(raised.value)
+
+
+def test_heartbeat_url_is_optional_and_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_required(monkeypatch)
+    assert load_settings().heartbeat_url is None
+
+    monkeypatch.setenv("TG_ALERTER_HEARTBEAT_URL", "https://hc-ping.com/secret-check-id")
+    loaded = load_settings()
+
+    assert loaded.heartbeat_url is not None
+    assert "secret-check-id" not in repr(loaded)

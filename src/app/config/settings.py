@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Final, Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, SecretStr, field_validator
@@ -9,6 +10,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_PREFIX: Final[str] = "TG_ALERTER_"
 MIN_SECRET_LENGTH: Final[int] = 16
+
+
+def _is_http_url(value: str) -> bool:
+    if not value.isprintable() or " " in value:
+        return False
+    try:
+        url = urlsplit(value)
+        _ = url.port  # Raises for a port that is not a number in range.
+    except ValueError:
+        return False
+    return url.scheme in ("http", "https") and bool(url.hostname)
 
 
 class Settings(BaseSettings):
@@ -53,6 +65,11 @@ class Settings(BaseSettings):
         gt=0,
         description="Seconds after the last sound before a repeated notification reminds about a "
         "firing critical alert; must be shorter than the sender's repeat_interval",
+    )
+    heartbeat_url: SecretStr | None = Field(
+        default=None,
+        description="Secret http(s) URL of an external monitor that POST /heartbeat pings; "
+        "the endpoint answers 404 when unset",
     )
     timezone: str = Field(
         default="UTC",
@@ -102,6 +119,14 @@ class Settings(BaseSettings):
         secret = value.get_secret_value()
         if len(secret) < MIN_SECRET_LENGTH or not all("!" <= char <= "~" for char in secret):
             raise ValueError("TG_ALERTER_WEBHOOK_SECRET must be 16+ printable ASCII, no spaces")
+        return value
+
+    @field_validator("heartbeat_url")
+    @classmethod
+    def validate_heartbeat_url(cls, value: SecretStr | None) -> SecretStr | None:
+        """Reject values that are not http(s) URLs with a host, without repeating them."""
+        if value is not None and not _is_http_url(value.get_secret_value()):
+            raise ValueError("TG_ALERTER_HEARTBEAT_URL must be an http(s) URL with a host")
         return value
 
     @field_validator("timezone")

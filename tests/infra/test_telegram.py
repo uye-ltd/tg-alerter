@@ -4,6 +4,7 @@ import pytest
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
+from aiogram.exceptions import ClientDecodeError, TelegramBadRequest
 
 from app.infra.telegram import TelegramGateway
 from app.services.errors import DeliveryError, EditRejectedError
@@ -93,3 +94,35 @@ async def test_undecodable_responses_are_delivery_errors(status: int, body: str)
             telegram.respond_raw(status, body)
             with pytest.raises(DeliveryError, match=r"^ClientDecodeError$"):
                 await client.send("hi", silent=False)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"ok": true, "result": {"id": -1, "type": "supergroup"}}',
+        '{"ok": true, "result": {"changed": "shape"}}',
+    ],
+)
+async def test_check_accepts_a_success_that_does_not_decode(body: str) -> None:
+    async with fake_telegram() as telegram:
+        client, bot = gateway(telegram)
+        async with bot.session:
+            await client.check()
+            telegram.respond_raw(200, body)
+            await client.check()
+
+    assert [method for method, _ in telegram.calls] == ["getChat", "getChat"]
+
+
+@pytest.mark.parametrize("body", ["<html>Bad Gateway</html>", '{"ok": false, "result": {}}', "[]"])
+async def test_check_rejects_an_answer_without_success(body: str) -> None:
+    async with fake_telegram() as telegram:
+        client, bot = gateway(telegram)
+        async with bot.session:
+            telegram.respond_raw(200, body)
+            with pytest.raises(ClientDecodeError):
+                await client.check()
+
+            telegram.fail(400, "Bad Request: chat not found")
+            with pytest.raises(TelegramBadRequest):
+                await client.check()
