@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
-# Dependabot updates the pinned digest.
-ARG PYTHON_IMAGE=python:3.14-alpine3.24@sha256:f6a589d43c42b9e7f7dc67a12d37132491f362859a5d750607710cc56da3bc72
+# Dependabot updates only literal images in FROM lines.
+FROM python:3.14-alpine3.24@sha256:f6a589d43c42b9e7f7dc67a12d37132491f362859a5d750607710cc56da3bc72 AS runtime
+FROM ghcr.io/astral-sh/uv:0.12.24 AS uv
 
-FROM ${PYTHON_IMAGE} AS base
-COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /uvx /usr/local/bin/
+FROM runtime AS base
+COPY --from=uv /uv /uvx /usr/local/bin/
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0 PYTHONUNBUFFERED=1
 
@@ -21,7 +22,7 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
 
-FROM ${PYTHON_IMAGE} AS production
+FROM runtime AS production
 LABEL org.opencontainers.image.description="Grafana alerts to a Telegram chat" \
       org.opencontainers.image.licenses="MIT"
 # Apply Alpine security fixes that the pinned base image does not include yet.

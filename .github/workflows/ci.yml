@@ -77,6 +77,8 @@ jobs:
         with:
           context: .
           target: production
+          # A cached `apk upgrade` layer would never pick up new Alpine fixes.
+          no-cache-filters: production
           load: true
           tags: tg-alerter:ci
           cache-from: type=gha

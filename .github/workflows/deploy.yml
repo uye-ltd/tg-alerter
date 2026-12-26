@@ -47,6 +47,8 @@ jobs:
         with:
           context: .
           target: production
+          # A cached `apk upgrade` layer would never pick up new Alpine fixes.
+          no-cache-filters: production
           tags: ${{ env.IMAGE }}:${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
