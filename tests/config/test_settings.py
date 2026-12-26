@@ -51,6 +51,29 @@ def test_weak_webhook_secrets_are_rejected(secret: str) -> None:
         Settings(bot_token=SecretStr("42:TEST"), chat_id=1, webhook_secret=SecretStr(secret))
 
 
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [("TG_ALERTER_CHAT_ID", None), ("TG_ALERTER_WEBHOOK_SECRET", "hunter2")],
+)
+def test_validation_errors_hide_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    value: str | None,
+) -> None:
+    set_required(monkeypatch)
+    if value is None:
+        monkeypatch.delenv(variable)
+    else:
+        monkeypatch.setenv(variable, value)
+
+    with pytest.raises(ValidationError) as raised:
+        load_settings()
+
+    message = str(raised.value)
+    assert variable.removeprefix("TG_ALERTER_").lower() in message
+    assert not any(secret in message for secret in ("42:TEST", "0123456789abcdef", "hunter2"))
+
+
 def test_every_setting_is_in_env_example_and_described() -> None:
     documented = set(
         re.findall(r"^#?\s*(TG_ALERTER_[A-Z0-9_]+)=", ENV_EXAMPLE.read_text(), re.MULTILINE)

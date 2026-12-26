@@ -51,6 +51,7 @@ class AlertNotifier:
             previous = self._posted.get(group.key)
             if previous is not None:
                 if previous.text == text:
+                    self._posted.move_to_end(group.key)
                     return "unchanged"
                 # A group that fires again after resolving is a new incident and must notify.
                 if not (previous.status == "resolved" and group.status == "firing"):

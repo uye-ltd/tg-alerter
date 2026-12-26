@@ -42,3 +42,16 @@ async def test_edit_errors_are_classified() -> None:
             telegram.fail(403, "Forbidden: bot was kicked")
             with pytest.raises(DeliveryError, match="TelegramForbiddenError"):
                 await client.edit(1, "new")
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(502, "<html>Bad Gateway</html>"), (200, '{"ok": true, "result": {"text": "alert"}}')],
+)
+async def test_undecodable_responses_are_delivery_errors(status: int, body: str) -> None:
+    async with fake_telegram() as telegram:
+        client, bot = gateway(telegram)
+        async with bot.session:
+            telegram.respond_raw(status, body)
+            with pytest.raises(DeliveryError, match=r"^ClientDecodeError$"):
+                await client.send("hi")

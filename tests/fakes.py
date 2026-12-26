@@ -13,17 +13,26 @@ class FakeTelegram:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, str]]] = []
         self.failures: list[tuple[int, str, int | None]] = []
+        self.raw_responses: list[tuple[int, str]] = []
         self.url = ""
 
     def fail(self, code: int, description: str, retry_after: int | None = None) -> None:
         """Make the next request fail."""
         self.failures.append((code, description, retry_after))
 
+    def respond_raw(self, status: int, body: str) -> None:
+        """Answer the next request with an arbitrary body."""
+        self.raw_responses.append((status, body))
+
     async def handle(self, request: web.Request) -> web.Response:
         """Answer one Bot API method."""
         method = request.match_info["method"]
         data = {key: str(value) for key, value in (await request.post()).items()}
         self.calls.append((method, data))
+
+        if self.raw_responses:
+            status, text = self.raw_responses.pop(0)
+            return web.Response(status=status, text=text)
 
         if self.failures:
             code, description, retry_after = self.failures.pop(0)

@@ -4,7 +4,12 @@ from typing import Final, final
 
 from aiogram import Bot
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramRetryAfter
+from aiogram.exceptions import (
+    ClientDecodeError,
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramRetryAfter,
+)
 from aiogram.types import LinkPreviewOptions
 
 from app.services.errors import DeliveryError, EditRejectedError
@@ -69,7 +74,7 @@ class TelegramGateway:
         await self._bot.get_me(request_timeout=self._request_timeout)
 
     async def _call[T](self, request: Callable[[], Awaitable[T]]) -> T:
-        """Run a request, waiting out one short flood limit; errors carry no request URL."""
+        """Run a request, waiting out one short flood limit; errors carry no URL or content."""
         retried = False
         while True:
             try:
@@ -81,5 +86,5 @@ class TelegramGateway:
                 await asyncio.sleep(error.retry_after)
             except TelegramBadRequest:
                 raise
-            except TelegramAPIError as error:
+            except (TelegramAPIError, ClientDecodeError) as error:
                 raise DeliveryError(type(error).__name__) from None

@@ -17,6 +17,8 @@ class Settings(BaseSettings):
         env_file=".env",
         env_nested_delimiter="__",
         extra="ignore",
+        # Startup errors reach the logs, and rejected input can contain the token.
+        hide_input_in_errors=True,
     )
 
     name: str = Field(default="tg-alerter", description="Telemetry service name")

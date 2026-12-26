@@ -121,6 +121,28 @@ async def test_telegram_failures_ask_grafana_to_retry(
     assert await post(client, webhook()) == (200, {"status": "sent"})
 
 
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(502, "<html>Bad Gateway</html>"), (200, '{"ok": true, "result": {"text": "Disk is full"}}')],
+)
+async def test_undecodable_telegram_responses_are_failed_deliveries(
+    caplog: pytest.LogCaptureFixture,
+    client: ClientSession,
+    telegram: FakeTelegram,
+    status: int,
+    body: str,
+) -> None:
+    failed = TELEGRAM_MESSAGES.labels(outcome="failed")
+    failed_before = failed._value.get()
+    telegram.respond_raw(status, body)
+
+    assert await post(client, webhook()) == (502, {"error": "delivery failed"})
+
+    assert failed._value.get() == failed_before + 1
+    assert "delivery_failed" in caplog.text
+    assert "Disk is full" not in caplog.text
+
+
 async def test_operational_endpoints_cache_readiness(
     client: ClientSession,
     telegram: FakeTelegram,
@@ -137,6 +159,7 @@ async def test_operational_endpoints_cache_readiness(
 
 
 async def test_rejected_token_affects_only_readiness(
+    caplog: pytest.LogCaptureFixture,
     client: ClientSession,
     telegram: FakeTelegram,
 ) -> None:
@@ -146,6 +169,9 @@ async def test_rejected_token_affects_only_readiness(
         assert response.status == 503
     async with client.get("/live") as response:
         assert response.status == 200
+
+    assert "readiness_failed" in caplog.text
+    assert "TelegramUnauthorizedError" in caplog.text
 
 
 async def test_failed_start_releases_resources(settings: Settings) -> None:

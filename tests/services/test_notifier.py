@@ -93,6 +93,15 @@ async def test_oldest_groups_are_forgotten() -> None:
     assert await notifier.notify(group(key="a")) == "sent"
 
 
+async def test_repeated_groups_are_not_forgotten() -> None:
+    notifier = AlertNotifier(Gateway(), max_groups=2)
+    await notifier.notify(group(key="active"))
+
+    for key in ("b", "c", "d"):
+        await notifier.notify(group(key=key))
+        assert await notifier.notify(group(key="active")) == "unchanged"
+
+
 async def test_readiness_is_cached_until_it_expires() -> None:
     now = [0.0]
     calls = [0]

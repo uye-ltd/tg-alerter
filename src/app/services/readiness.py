@@ -3,6 +3,8 @@ import time
 from collections.abc import Callable
 from typing import Protocol, final
 
+import structlog
+
 
 class Probe(Protocol):
     """Check that an external dependency answers."""
@@ -39,7 +41,12 @@ class Readiness:
                     async with asyncio.timeout(self._timeout):
                         await self._probe.check()
                     self._result = True
-                except Exception:  # noqa: BLE001 - any probe failure means unavailable
+                except Exception as error:  # noqa: BLE001 - any probe failure means unavailable
+                    # The error text may contain a URL with the token.
+                    structlog.get_logger().warning(
+                        "readiness_failed",
+                        reason=type(error).__name__,
+                    )
                     self._result = False
                 self._expires = self._clock() + self._ttl
             return self._result

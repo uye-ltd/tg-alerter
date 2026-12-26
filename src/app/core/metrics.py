@@ -12,3 +12,9 @@ TELEGRAM_MESSAGES: Final[Counter] = Counter(
     "Telegram messages by outcome",
     ["outcome"],
 )
+
+# Series that start at zero let increase() and rate() count the first event.
+for _status in ("firing", "resolved"):
+    ALERTS_RECEIVED.labels(status=_status)
+for _outcome in ("sent", "edited", "failed"):
+    TELEGRAM_MESSAGES.labels(outcome=_outcome)

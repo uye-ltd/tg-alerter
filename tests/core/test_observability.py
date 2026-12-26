@@ -1,5 +1,7 @@
 import json
 import logging
+import subprocess
+import sys
 
 import pytest
 import structlog
@@ -28,6 +30,25 @@ def test_console_logs_are_readable(capsys: pytest.CaptureFixture[str]) -> None:
     configure_logging("DEBUG", "console")
     logging.getLogger("stdlib").debug("from stdlib")
     assert "from stdlib" in capsys.readouterr().out
+
+
+def test_metric_series_exist_before_the_first_event() -> None:
+    code = (
+        "import app.core.metrics, prometheus_client;"
+        "print(prometheus_client.generate_latest().decode())"
+    )
+
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    for status in ("firing", "resolved"):
+        assert f'tg_alerter_alerts_received_total{{status="{status}"}} 0.0' in result.stdout
+    for outcome in ("sent", "edited", "failed"):
+        assert f'tg_alerter_telegram_messages_total{{outcome="{outcome}"}} 0.0' in result.stdout
 
 
 def test_tracing_is_optional() -> None:
