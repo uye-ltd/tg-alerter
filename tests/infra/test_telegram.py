@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -18,14 +20,30 @@ async def test_short_flood_limit_is_waited_out_once() -> None:
         client, bot = gateway(telegram)
         async with bot.session:
             telegram.fail(429, "Too Many Requests", retry_after=1)
-            assert await client.send("hi") == 2
+            assert await client.send("hi", silent=False) == 2
             assert telegram.calls[-1][1]["message_thread_id"] == "7"
 
             telegram.fail(429, "Too Many Requests", retry_after=1)
             telegram.fail(429, "Too Many Requests", retry_after=1)
             with pytest.raises(DeliveryError) as raised:
-                await client.send("hi")
+                await client.send("hi", silent=False)
             assert raised.value.retry_after == 1
+
+
+async def test_silent_replies_survive_a_deleted_original() -> None:
+    async with fake_telegram() as telegram:
+        client, bot = gateway(telegram)
+        async with bot.session:
+            await client.send("first", silent=False)
+            await client.send("reply", silent=True, reply_to=1)
+
+    first, reply = (data for _, data in telegram.calls)
+    assert first["disable_notification"] == "false"
+    assert "reply_parameters" not in first
+    assert reply["disable_notification"] == "true"
+    parameters = json.loads(reply["reply_parameters"])
+    assert parameters["message_id"] == 1
+    assert parameters["allow_sending_without_reply"] is True
 
 
 async def test_edit_errors_are_classified() -> None:
@@ -54,4 +72,4 @@ async def test_undecodable_responses_are_delivery_errors(status: int, body: str)
         async with bot.session:
             telegram.respond_raw(status, body)
             with pytest.raises(DeliveryError, match=r"^ClientDecodeError$"):
-                await client.send("hi")
+                await client.send("hi", silent=False)

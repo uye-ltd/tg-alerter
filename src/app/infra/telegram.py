@@ -10,7 +10,7 @@ from aiogram.exceptions import (
     TelegramBadRequest,
     TelegramRetryAfter,
 )
-from aiogram.types import LinkPreviewOptions
+from aiogram.types import LinkPreviewOptions, ReplyParameters
 
 from app.services.errors import DeliveryError, EditRejectedError
 
@@ -35,13 +35,23 @@ class TelegramGateway:
         self._request_timeout = request_timeout
         self._max_retry_wait = max_retry_wait
 
-    async def send(self, text: str) -> int:
-        """Post a message and return its ID."""
+    async def send(self, text: str, *, silent: bool, reply_to: int | None = None) -> int:
+        """Post a message, optionally as a reply, and return its ID."""
+        reply_parameters = None
+        if reply_to is not None:
+            # A reply must arrive even when the original message was deleted.
+            reply_parameters = ReplyParameters(
+                message_id=reply_to,
+                allow_sending_without_reply=True,
+            )
+
         try:
             message = await self._call(
                 lambda: self._bot.send_message(
                     chat_id=self._chat_id,
                     message_thread_id=self._message_thread_id,
+                    reply_parameters=reply_parameters,
+                    disable_notification=silent,
                     text=text,
                     parse_mode=ParseMode.HTML,
                     link_preview_options=NO_PREVIEW,

@@ -45,7 +45,7 @@ class AlerterApplication:
         )
         self.container = AppContainer(
             settings=settings,
-            notifier=AlertNotifier(gateway),
+            notifier=AlertNotifier(gateway, settings.remind_interval),
             readiness=Readiness(gateway, settings.readiness_timeout, settings.readiness_cache_ttl),
             tracer=(self._provider or trace.NoOpTracerProvider()).get_tracer("app.api"),
         )

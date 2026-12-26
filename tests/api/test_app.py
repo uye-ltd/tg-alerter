@@ -10,7 +10,7 @@ from pydantic import SecretStr
 from app.config import Settings
 from app.core.metrics import ALERTS_RECEIVED, TELEGRAM_MESSAGES
 from app.main import AlerterApplication, create_app
-from tests.fakes import FakeTelegram, fake_telegram, webhook
+from tests.fakes import FakeTelegram, alertmanager_webhook, fake_telegram, webhook
 
 
 @pytest.fixture
@@ -59,17 +59,63 @@ async def test_firing_then_resolved_edits_one_message(
     assert await post(client, webhook("resolved")) == (200, {"status": "edited"})
     assert await post(client, webhook("resolved")) == (200, {"status": "unchanged"})
 
-    assert [method for method, _ in telegram.calls] == ["sendMessage", "editMessageText"]
-    sent, edit = (data for _, data in telegram.calls)
+    assert [method for method, _ in telegram.calls] == [
+        "sendMessage",
+        "editMessageText",
+        "sendMessage",
+    ]
+    sent, edit, reply = (data for _, data in telegram.calls)
     assert sent["chat_id"] == "-100123"
     assert sent["parse_mode"] == "HTML"
     assert "&lt;free&gt; &amp; falling" in sent["text"]
-    assert "Started: 2026-01-01 10:00:00 UTC" in sent["text"]
+    assert ">2026-01-01 10:00 UTC</tg-time>" in sent["text"]
+    assert sent["disable_notification"] == "true"
     assert edit["message_id"] == "1"
-    assert "RESOLVED" in edit["text"]
-    assert "<s>Disk is full</s>" in edit["text"]
+    assert "✅ <s><b>DiskFull</b> — Disk is full</s>" in edit["text"]
+    assert reply["text"] == "✅ Resolved after 14m"
+    assert reply["disable_notification"] == "true"
+    assert json.loads(reply["reply_parameters"])["message_id"] == 1
     assert received._value.get() == received_before + 2
     assert edited._value.get() == edited_before + 1
+
+
+async def test_alertmanager_payload_is_delivered_with_a_reminder(
+    settings: Settings,
+    telegram: FakeTelegram,
+) -> None:
+    app = create_app(
+        settings.model_copy(update={"telegram_api_url": telegram.url, "remind_interval": 1e-9})
+    )
+    reminded = TELEGRAM_MESSAGES.labels(outcome="reminded")
+    reminded_before = reminded._value.get()
+    await app.start()
+    try:
+        async with ClientSession(
+            f"http://127.0.0.1:{settings.http_port}",
+            headers={"Authorization": f"Bearer {settings.webhook_secret.get_secret_value()}"},
+        ) as session:
+            assert await post(session, alertmanager_webhook()) == (200, {"status": "sent"})
+            assert await post(session, alertmanager_webhook()) == (200, {"status": "reminded"})
+    finally:
+        await app.stop()
+
+    sent, reminder = (data for _, data in telegram.calls)
+    assert sent["text"].startswith("🔴 <b>EndpointDown</b> — Probe cast is failing\n")
+    assert sent["disable_notification"] == "false"
+    assert "href" not in sent["text"]
+    assert 'unix="1767268800"' in sent["text"]
+    assert reminder["text"].startswith("🔴 Still firing: <b>EndpointDown</b>, since ")
+    assert reminder["disable_notification"] == "false"
+    assert reminded._value.get() == reminded_before + 1
+
+
+async def test_unusable_end_times_do_not_reject_the_webhook(client: ClientSession) -> None:
+    body = webhook("resolved")
+    alerts = body["alerts"]
+    assert isinstance(alerts, list)
+    alerts[0]["endsAt"] = "not a time"
+
+    assert await post(client, body) == (200, {"status": "sent"})
 
 
 @pytest.mark.parametrize("header", ["", "Bearer wrong", "Basic test-secret-0123456789"])

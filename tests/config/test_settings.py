@@ -24,6 +24,7 @@ def test_defaults_and_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert loaded.http_port == 8000
     assert loaded.message_thread_id is None
+    assert loaded.remind_interval == 3 * 60 * 60
     assert loaded.resolved_log_format == "console"
     assert "42:TEST" not in repr(loaded)
     assert "0123456789abcdef" not in repr(loaded)

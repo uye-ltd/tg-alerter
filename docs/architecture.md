@@ -1,6 +1,6 @@
 # Architecture
 
-The HTTP interface validates a Grafana notification, the services decide whether to send, edit or skip a message, and infrastructure talks to the Bot API.
+The HTTP interface validates a Grafana notification, the services decide whether to send, edit, reply or skip a message, and infrastructure talks to the Bot API.
 
 ## Layers
 
@@ -17,20 +17,26 @@ Dependencies follow **HTTP interface → services ← infrastructure**. Services
 
 ## Delivery
 
-`AlertNotifier` remembers the message ID and text of up to 1000 groups and serialises deliveries.
+`AlertNotifier` remembers the message ID, text, status, firing alerts and time of the last sound for up to 1000 groups and serialises deliveries. An alert is identified by its `fingerprint`, or by its labels when that is empty. Only alerts with the label `severity=critical` notify with sound.
 
 | Situation | Action |
 | --- | --- |
-| Unknown group | Send |
-| Same rendered text | Nothing |
-| Changed or resolved group | Edit |
-| Firing again after resolved | Send |
-| Telegram refuses the edit | Send |
+| Unknown group, or firing again after resolved | Send; sound if a firing alert is critical |
+| An alert fires that was not firing in the last delivered state | Edit and reply; sound if a new alert is critical |
+| Whole group resolved | Edit and a silent reply with the duration |
+| Any other change | Edit |
+| A critical alert is firing and the last sound was at least `TG_ALERTER_REMIND_INTERVAL` seconds ago | Reminder reply with sound |
+| Repeat without changes before that | Nothing |
+| Telegram refuses the edit | Send instead of the edit and reply, with the same sound rule |
 | Telegram unreachable or failing | Keep the state, answer 502 or 503 |
+
+One notification produces at most one reply. A reminder that is due when the group changes joins the reply to that change, unless a new critical alert already sounds. Reminders depend on repeated notifications, so the interval must be shorter than the sender's `repeat_interval`.
+
+The edit comes before the reply, and the state changes after both succeed. When either fails, the next notification repeats the edit, which Telegram accepts for an unchanged text, and the reply.
 
 A request that times out after Telegram accepted it can produce a second message when Grafana notifies again.
 
-The message is HTML with escaped values, at most 4096 characters; long fields are truncated and alerts that do not fit are counted.
+Messages are HTML with escaped values, at most 4096 characters. Long fields are truncated, alerts that do not fit are reduced to one line, and the rest are counted. Times use `<tg-time>`, which shows them in the reader's time zone; clients without support show UTC.
 
 ## Errors
 

@@ -104,13 +104,42 @@ def webhook(status: str = "firing", summary: str = "Disk is full") -> dict[str, 
                 "labels": {"alertname": "DiskFull", "instance": "uyecast"},
                 "annotations": {"summary": summary, "description": "Below 5% <free> & falling"},
                 "startsAt": "2026-01-01T12:00:00+02:00",
-                "endsAt": "0001-01-01T00:00:00Z",
+                "endsAt": (
+                    "0001-01-01T00:00:00Z" if status == "firing" else "2026-01-01T12:14:00.5+02:00"
+                ),
                 "values": None,
                 "generatorURL": "https://grafana.example.com/alerting/grafana/abc/view",
                 "fingerprint": "f1",
                 "silenceURL": "https://grafana.example.com/silence",
                 "dashboardURL": "",
                 "panelURL": "",
+            }
+        ],
+    }
+
+
+def alertmanager_webhook() -> dict[str, object]:
+    """Build a firing Prometheus Alertmanager webhook body, version 4."""
+    labels = {"alertname": "EndpointDown", "severity": "critical", "instance": "cast"}
+    return {
+        "version": "4",
+        "groupKey": '{}:{alertname="EndpointDown"}',
+        "truncatedAlerts": 0,
+        "status": "firing",
+        "receiver": "tg-alerter",
+        "groupLabels": {"alertname": "EndpointDown"},
+        "commonLabels": labels,
+        "commonAnnotations": {"summary": "Probe cast is failing"},
+        "externalURL": "http://alertmanager:9093",
+        "alerts": [
+            {
+                "status": "firing",
+                "labels": labels,
+                "annotations": {"summary": "Probe cast is failing"},
+                "startsAt": "2026-01-01T12:00:00.123456789Z",
+                "endsAt": "0001-01-01T00:00:00Z",
+                "generatorURL": "http://prometheus:9090/graph?g0.expr=probe_success+%3D%3D+0",
+                "fingerprint": "a1b2c3d4e5f60718",
             }
         ],
     }

@@ -46,6 +46,12 @@ class Settings(BaseSettings):
         ge=0,
         description="Longest Telegram retry_after waited out inside a request",
     )
+    remind_interval: float = Field(
+        default=10_800.0,
+        gt=0,
+        description="Seconds after the last sound before a repeated notification reminds about a "
+        "firing critical alert; must be shorter than the sender's repeat_interval",
+    )
     shutdown_grace_seconds: float = Field(
         default=15.0,
         gt=0,

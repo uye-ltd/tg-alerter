@@ -9,6 +9,6 @@ Structlog emits JSON logs outside development and console logs in development. L
 | Metric | Labels | Meaning |
 | --- | --- | --- |
 | `tg_alerter_alerts_received_total` | `status` | Alerts in authenticated, valid webhooks |
-| `tg_alerter_telegram_messages_total` | `outcome` (`sent`, `edited`, `failed`) | Telegram deliveries |
+| `tg_alerter_telegram_messages_total` | `outcome` (`sent`, `edited`, `reminded`, `failed`) | Telegram deliveries; an edit with its reply counts once as `edited` |
 
 Set `TG_ALERTER_OTLP_ENDPOINT` to a full OTLP/HTTP traces URL to trace webhook deliveries.

@@ -3,8 +3,10 @@
 Receives Grafana alert webhooks and posts them to one Telegram chat.
 
 - One message per alert group (`groupKey`). Changes and resolution edit that message; resolved alerts are struck through and marked ✅. A group that fires again after resolving gets a new message.
+- Telegram does not notify about edits, so new alerts in a group and the resolution of the whole group are also announced in a reply.
+- Only alerts with the label `severity=critical` notify with sound; everything else is delivered silently.
 - State is kept in memory. After a restart, or when Telegram refuses an edit, a new message is sent.
-- A repeated identical payload sends nothing.
+- A repeated identical payload sends nothing, unless a critical alert is still firing and `TG_ALERTER_REMIND_INTERVAL` seconds (3 hours by default) have passed since the last sound: then a reminder with sound is sent. The interval must be shorter than the sender's `repeat_interval`, because reminders are sent only when a notification arrives.
 - It only sends: no polling, commands or handlers.
 
 ## Endpoints
@@ -16,7 +18,7 @@ Receives Grafana alert webhooks and posts them to one Telegram chat.
 | `GET /ready` | Telegram accepted the bot token at the last check (cached for `TG_ALERTER_READINESS_CACHE_TTL` seconds) |
 | `GET /metrics` | Prometheus metrics |
 
-`POST /grafana` answers 200 (`sent`, `edited` or `unchanged`), 400 (invalid body), 401, 413 (body above `TG_ALERTER_MAX_BODY_BYTES`), 502 (Telegram failed) or 503 with `Retry-After` (Telegram flood limit longer than `TG_ALERTER_MAX_RETRY_WAIT`).
+`POST /grafana` answers 200 (`sent`, `edited`, `reminded` or `unchanged`; an edit with a reply is `edited`), 400 (invalid body), 401, 413 (body above `TG_ALERTER_MAX_BODY_BYTES`), 502 (Telegram failed) or 503 with `Retry-After` (Telegram flood limit longer than `TG_ALERTER_MAX_RETRY_WAIT`).
 
 ## Run
 
@@ -76,19 +78,23 @@ curl -i http://127.0.0.1:8000/grafana \
     "status": "firing",
     "alerts": [{
       "status": "firing",
-      "labels": {"alertname": "StreamDown", "service": "uyecast"},
+      "labels": {"alertname": "StreamDown", "severity": "critical", "service": "uyecast"},
       "annotations": {"summary": "uyecast stopped producing the stream"},
       "startsAt": "2026-01-01T12:00:00Z",
-      "generatorURL": "http://localhost:3000/alerting/list"
+      "generatorURL": "https://grafana.example.com/alerting/list"
     }]
   }'
 ```
 
-Repeat with both `status` values set to `resolved` to edit the message. Use port 8026 for the Compose run.
+Repeat with both `status` values set to `resolved` to edit the message and get a reply. Use port 8026 for the Compose run.
 
 ## Grafana notes
 
 Only Grafana-managed alert rules reach Grafana contact points; Prometheus data source-managed rules do not. Grafana does not retry a failed webhook immediately; it notifies again at the next group evaluation (`group_interval`).
+
+The link in a message is the first usable one of `panelURL`, `dashboardURL`, the annotation `dashboard_url` and `generatorURL`. Links whose host has no dot, such as `http://prometheus:9090`, are left out.
+
+`POST /grafana` also accepts the webhook payload of Prometheus Alertmanager (version 4).
 
 ## Development
 

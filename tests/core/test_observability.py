@@ -47,7 +47,7 @@ def test_metric_series_exist_before_the_first_event() -> None:
 
     for status in ("firing", "resolved"):
         assert f'tg_alerter_alerts_received_total{{status="{status}"}} 0.0' in result.stdout
-    for outcome in ("sent", "edited", "failed"):
+    for outcome in ("sent", "edited", "reminded", "failed"):
         assert f'tg_alerter_telegram_messages_total{{outcome="{outcome}"}} 0.0' in result.stdout
 
 

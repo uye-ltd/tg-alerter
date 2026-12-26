@@ -56,7 +56,8 @@ Dependencies follow HTTP interface → services ← infrastructure. See [docs/ar
 ## Invariants
 
 - Do not lower coverage thresholds, disable checks, relax import-linter contracts, or add lint and type suppressions solely to pass CI. Explain necessary suppressions at the affected line.
-- A repeated identical payload must not produce a second message.
+- A repeated identical payload produces no message, except a reminder about a firing critical alert once `TG_ALERTER_REMIND_INTERVAL` has passed since the last sound.
+- Only critical alerts, new or in reminders, notify with sound.
 - A failed delivery answers with a non-2xx status and leaves the group state unchanged.
 - An external outage affects `/ready`, not `/live` or process startup.
 - Tokens, secrets and alert content stay out of logs.

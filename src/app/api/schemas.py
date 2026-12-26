@@ -1,4 +1,13 @@
-from pydantic import AwareDatetime, BaseModel, Field
+from typing import cast
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+)
 
 from app.services.alerts import Alert, AlertGroup, AlertStatus
 
@@ -10,25 +19,45 @@ class GrafanaAlert(BaseModel):
     labels: dict[str, str] = Field(default_factory=dict)
     annotations: dict[str, str] = Field(default_factory=dict)
     starts_at: AwareDatetime = Field(alias="startsAt")
+    ends_at: AwareDatetime | None = Field(default=None, alias="endsAt")
     generator_url: str = Field(default="", alias="generatorURL")
     dashboard_url: str = Field(default="", alias="dashboardURL")
     panel_url: str = Field(default="", alias="panelURL")
     fingerprint: str = ""
 
+    @field_validator("ends_at", mode="wrap")
+    @classmethod
+    def ignore_invalid_end(
+        cls,
+        value: object,
+        handler: ValidatorFunctionWrapHandler,
+    ) -> AwareDatetime | None:
+        """Drop an unusable end time, which only affects the shown duration."""
+        try:
+            return cast("AwareDatetime | None", handler(value))
+        except ValidationError:
+            return None
+
     def to_alert(self) -> Alert:
-        """Convert to the service type, preferring the most specific link."""
+        """Convert to the service type, ordering the links from the most specific one."""
         return Alert(
             status=self.status,
             labels=self.labels,
             annotations=self.annotations,
             starts_at=self.starts_at,
-            url=self.panel_url or self.dashboard_url or self.generator_url,
+            ends_at=self.ends_at,
+            links=(
+                self.panel_url,
+                self.dashboard_url,
+                self.annotations.get("dashboard_url", ""),
+                self.generator_url,
+            ),
             fingerprint=self.fingerprint,
         )
 
 
 class GrafanaWebhook(BaseModel):
-    """Grafana unified alerting webhook body; unknown fields are ignored."""
+    """Grafana or Alertmanager webhook body; unknown fields are ignored."""
 
     group_key: str = Field(alias="groupKey", min_length=1)
     status: AlertStatus
