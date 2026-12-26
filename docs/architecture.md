@@ -8,7 +8,7 @@ The HTTP interface validates a Grafana notification, the services decide whether
 | --- | --- | --- |
 | Services | `app/services/` | Alert types, message rendering, delivery rules, readiness, errors and ports |
 | HTTP interface | `app/api/` | Webhook models, authentication, routes and status codes |
-| Infrastructure | `app/infra/` | Telegram adapter for the service ports |
+| Infrastructure | `app/infra/` | Telegram and SQLite adapters for the service ports |
 | Composition | `app/main.py`, `app/container.py` | Per-application ownership and cleanup |
 | Configuration | `app/config/` | Typed settings |
 | Operations | `app/core/` | Logs, metrics and optional traces |
@@ -17,7 +17,7 @@ Dependencies follow **HTTP interface → services ← infrastructure**. Services
 
 ## Delivery
 
-`AlertNotifier` remembers the message ID, text, status, firing alerts and time of the last sound for up to 1000 groups and serialises deliveries. An alert is identified by its `fingerprint`, or by its labels when that is empty. Only alerts with the label `severity=critical` notify with sound.
+`AlertNotifier` remembers the message ID, text, time of the last sound and last delivered group for up to 1000 groups and serialises deliveries. Memory is the working copy. With `TG_ALERTER_STATE_PATH` set, it is loaded at startup from the `DeliveryStore` port and written through on each change; see [delivery state](deployment.md#delivery-state). An alert is identified by its `fingerprint`, or by its labels when that is empty. Only alerts with the label `severity=critical` notify with sound.
 
 | Situation | Action |
 | --- | --- |

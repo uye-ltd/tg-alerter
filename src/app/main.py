@@ -14,6 +14,7 @@ from app.config import Settings, load_settings
 from app.container import AppContainer
 from app.core.logging import configure_logging
 from app.core.telemetry import configure_tracing
+from app.infra.storage import SqliteDeliveryStore
 from app.infra.telegram import TelegramGateway
 from app.services.notifier import AlertNotifier
 from app.services.readiness import Readiness
@@ -29,7 +30,7 @@ def create_bot(settings: Settings) -> Bot:
 
 @final
 class AlerterApplication:
-    """Own one bot client and HTTP server."""
+    """Own one bot client, delivery store and HTTP server."""
 
     def __init__(self, settings: Settings, bot: Bot | None = None) -> None:
         self.settings = settings
@@ -43,9 +44,12 @@ class AlerterApplication:
             request_timeout=settings.telegram_timeout,
             max_retry_wait=settings.max_retry_wait,
         )
+        self._store = None
+        if settings.state_path is not None:
+            self._store = SqliteDeliveryStore(settings.state_path)
         self.container = AppContainer(
             settings=settings,
-            notifier=AlertNotifier(gateway, settings.remind_interval),
+            notifier=AlertNotifier(gateway, settings.remind_interval, store=self._store),
             readiness=Readiness(gateway, settings.readiness_timeout, settings.readiness_cache_ttl),
             tracer=(self._provider or trace.NoOpTracerProvider()).get_tracer("app.api"),
         )
@@ -53,9 +57,10 @@ class AlerterApplication:
         self._runner: web.AppRunner | None = None
 
     async def start(self) -> None:
-        """Configure logging and start serving HTTP."""
+        """Configure logging, restore delivery state and start serving HTTP."""
         configure_logging(self.settings.log_level, self.settings.resolved_log_format)
         try:
+            self.container.notifier.restore()
             self._runner = web.AppRunner(
                 self.http,
                 shutdown_timeout=self.settings.shutdown_grace_seconds,
@@ -76,6 +81,8 @@ class AlerterApplication:
                 await self._runner.cleanup()
                 self._runner = None
         finally:
+            if self._store is not None:
+                self._store.close()
             await self.bot.session.close()
             if self._provider is not None:
                 self._provider.shutdown()

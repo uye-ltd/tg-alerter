@@ -5,7 +5,7 @@ Receives Grafana alert webhooks and posts them to one Telegram chat.
 - One message per alert group (`groupKey`). Changes and resolution edit that message; resolved alerts are struck through and marked ✅. A group that fires again after resolving gets a new message.
 - Telegram does not notify about edits, so new alerts in a group and the resolution of the whole group are also announced in a reply.
 - Only alerts with the label `severity=critical` notify with sound; everything else is delivered silently.
-- State is kept in memory. After a restart, or when Telegram refuses an edit, a new message is sent.
+- With `TG_ALERTER_STATE_PATH` set, delivery state survives restarts; without it state is kept in memory and a restart forgets the posted messages. When Telegram refuses an edit, a new message is sent. The database contains alert content. Run a single instance either way. See [deployment](docs/deployment.md#delivery-state).
 - A repeated identical payload sends nothing, unless a critical alert is still firing and `TG_ALERTER_REMIND_INTERVAL` seconds (3 hours by default) have passed since the last sound: then a reminder with sound is sent. The interval must be shorter than the sender's `repeat_interval`, because reminders are sent only when a notification arrives.
 - It only sends: no polling, commands or handlers.
 

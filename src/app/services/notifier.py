@@ -1,11 +1,11 @@
 import asyncio
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Literal, Protocol, final
 
-from app.services.alerts import Alert, AlertGroup, AlertStatus
+from app.services.alerts import Alert, AlertGroup
 from app.services.errors import EditRejectedError
 from app.services.rendering import render, render_resolved, render_update
 
@@ -28,14 +28,32 @@ class MessageGateway(Protocol):
 
 @final
 @dataclass(frozen=True)
-class _Posted:
+class PostedMessage:
+    """What the chat shows for one alert group."""
+
     message_id: int
     # None while an unfinished delivery leaves the shown text uncertain.
     text: str | None
-    status: AlertStatus
-    firing: frozenset[str]
     # Wall-clock time of the last delivery with sound.
     last_sound: float | None
+    # The last group that was delivered completely.
+    group: AlertGroup
+
+
+class DeliveryStore(Protocol):
+    """Keep posted messages across restarts; failures are handled by the implementation."""
+
+    def load(self) -> Sequence[PostedMessage]:
+        """Return the stored records, the least recently saved first."""
+        ...
+
+    def save(self, posted: PostedMessage) -> None:
+        """Insert or replace the record of a group and mark it most recent."""
+        ...
+
+    def delete(self, key: str) -> None:
+        """Remove the record of a group."""
+        ...
 
 
 def _critical(alerts: tuple[Alert, ...]) -> tuple[Alert, ...]:
@@ -44,7 +62,7 @@ def _critical(alerts: tuple[Alert, ...]) -> tuple[Alert, ...]:
 
 @final
 class AlertNotifier:
-    """Keep one Telegram message per alert group, remembered in process memory."""
+    """Keep one Telegram message per alert group, remembered across restarts if stored."""
 
     def __init__(
         self,
@@ -52,14 +70,25 @@ class AlertNotifier:
         remind_interval: float,
         max_groups: int = MAX_GROUPS,
         clock: Callable[[], float] = time.time,
+        store: DeliveryStore | None = None,
     ) -> None:
         self._gateway = gateway
         self._remind_interval = remind_interval
         self._max_groups = max_groups
         self._clock = clock
-        self._posted: OrderedDict[str, _Posted] = OrderedDict()
+        self._store = store
+        # The working copy, least recently used first.
+        self._posted: OrderedDict[str, PostedMessage] = OrderedDict()
         # One chat shares one rate limit, so deliveries are serialised.
         self._lock = asyncio.Lock()
+
+    def restore(self) -> None:
+        """Load the stored messages; call before the first notification."""
+        if self._store is None:
+            return
+        for posted in self._store.load():
+            self._posted[posted.group.key] = posted
+        self._evict()
 
     async def notify(self, group: AlertGroup) -> Delivery:
         """Bring the chat up to date with a group; only critical alerts notify with sound."""
@@ -68,7 +97,9 @@ class AlertNotifier:
         async with self._lock:
             previous = self._posted.get(group.key)
             # A group that fires again after resolving is a new incident and needs a new message.
-            if previous is None or (previous.status == "resolved" and group.status == "firing"):
+            if previous is None or (
+                previous.group.status == "resolved" and group.status == "firing"
+            ):
                 return await self._post(group, text, sound=bool(_critical(group.firing)))
             return await self._update(group, text, previous)
 
@@ -84,9 +115,10 @@ class AlertNotifier:
         self._remember(group, message_id, text, self._clock() if sound else last_sound)
         return "sent"
 
-    async def _update(self, group: AlertGroup, text: str, previous: _Posted) -> Delivery:
+    async def _update(self, group: AlertGroup, text: str, previous: PostedMessage) -> Delivery:
         """Edit the message and reply to it, because Telegram does not notify about edits."""
-        joined = tuple(alert for alert in group.firing if alert.identity not in previous.firing)
+        firing = {alert.identity for alert in previous.group.firing}
+        joined = tuple(alert for alert in group.firing if alert.identity not in firing)
         # The sound of a new critical alert makes a reminder redundant.
         overdue = () if _critical(joined) else self._overdue(group, previous)
         sound = bool(_critical(joined) or overdue)
@@ -94,13 +126,13 @@ class AlertNotifier:
         reply = None
         if joined or overdue:
             reply = render_update(joined, overdue)
-        elif previous.status == "firing" and group.status == "resolved":
+        elif previous.group.status == "firing" and group.status == "resolved":
             reply = render_resolved(group)
 
         changed = bool(joined) or text != previous.text
         if changed:
             # If the edit or the reply fails, the next notification must edit again.
-            self._posted[group.key] = replace(previous, text=None)
+            self._keep(replace(previous, text=None))
             try:
                 await self._gateway.edit(previous.message_id, text)
             except EditRejectedError:
@@ -114,7 +146,7 @@ class AlertNotifier:
             return "edited"
         return "unchanged" if reply is None else "reminded"
 
-    def _overdue(self, group: AlertGroup, previous: _Posted) -> tuple[Alert, ...]:
+    def _overdue(self, group: AlertGroup, previous: PostedMessage) -> tuple[Alert, ...]:
         """Return the critical alerts that are due for a reminder."""
         last_sound = previous.last_sound
         if last_sound is not None and self._clock() - last_sound < self._remind_interval:
@@ -128,13 +160,20 @@ class AlertNotifier:
         text: str,
         last_sound: float | None,
     ) -> None:
-        self._posted[group.key] = _Posted(
-            message_id=message_id,
-            text=text,
-            status=group.status,
-            firing=frozenset(alert.identity for alert in group.firing),
-            last_sound=last_sound,
+        self._keep(
+            PostedMessage(message_id=message_id, text=text, last_sound=last_sound, group=group)
         )
-        self._posted.move_to_end(group.key)
-        if len(self._posted) > self._max_groups:
-            self._posted.popitem(last=False)
+
+    def _keep(self, posted: PostedMessage) -> None:
+        key = posted.group.key
+        self._posted[key] = posted
+        self._posted.move_to_end(key)
+        if self._store is not None:
+            self._store.save(posted)
+        self._evict()
+
+    def _evict(self) -> None:
+        while len(self._posted) > self._max_groups:
+            key, _ = self._posted.popitem(last=False)
+            if self._store is not None:
+                self._store.delete(key)

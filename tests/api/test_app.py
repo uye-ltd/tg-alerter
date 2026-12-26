@@ -2,6 +2,7 @@ import io
 import json
 import socket
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 from aiohttp import ClientSession
@@ -238,3 +239,35 @@ async def test_tracing_provider_is_shut_down(settings: Settings) -> None:
     )
 
     await traced.stop()
+
+
+async def test_delivery_state_survives_an_application_restart(
+    settings: Settings,
+    telegram: FakeTelegram,
+    tmp_path: Path,
+) -> None:
+    configured = settings.model_copy(
+        update={"telegram_api_url": telegram.url, "state_path": tmp_path / "state.db"}
+    )
+    headers = {"Authorization": f"Bearer {settings.webhook_secret.get_secret_value()}"}
+    url = f"http://127.0.0.1:{settings.http_port}/grafana"
+
+    deliveries = []
+    for status in ("firing", "resolved"):
+        application = create_app(configured)
+        await application.start()
+        try:
+            async with (
+                ClientSession() as session,
+                session.post(url, json=webhook(status), headers=headers) as response,
+            ):
+                deliveries.append(await response.json())
+        finally:
+            await application.stop()
+
+    assert [method for method, _ in telegram.calls] == [
+        "sendMessage",
+        "editMessageText",
+        "sendMessage",
+    ]
+    assert "edited" in str(deliveries[1])

@@ -264,7 +264,7 @@ exhaustive = true
 name = "Infrastructure modules layers"
 type = "layers"
 containers = ["app.infra"]
-layers = ["telegram"]
+layers = ["storage | telegram"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

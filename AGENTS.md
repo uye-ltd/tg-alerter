@@ -45,7 +45,7 @@ If the default uv cache is not writable (for example, in an agent sandbox) and d
 main      src/app/main.py        create_app(): bot client and aiohttp server, startup and shutdown
 container src/app/container.py   per-application services and tracer
 api       src/app/api/           webhook models, authentication, routes
-infra     src/app/infra/         Telegram adapter for service ports
+infra     src/app/infra/         Telegram and SQLite adapters for service ports
 services  src/app/services/      delivery rules, rendering, readiness, errors, ports
 config    src/app/config/        Pydantic Settings, TG_ALERTER_* loading
 core      src/app/core/          logging, metrics, optional tracing

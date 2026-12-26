@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Final, Literal
 
 from pydantic import Field, SecretStr, field_validator
@@ -51,6 +52,11 @@ class Settings(BaseSettings):
         gt=0,
         description="Seconds after the last sound before a repeated notification reminds about a "
         "firing critical alert; must be shorter than the sender's repeat_interval",
+    )
+    state_path: Path | None = Field(
+        default=None,
+        description="SQLite file that keeps delivery state, including alert content, across "
+        "restarts; state stays in memory when unset",
     )
     shutdown_grace_seconds: float = Field(
         default=15.0,

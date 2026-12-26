@@ -8,6 +8,9 @@ services:
     environment:
       TG_ALERTER_HTTP_HOST: 0.0.0.0
       TG_ALERTER_HTTP_PORT: 8000
+      TG_ALERTER_STATE_PATH: /data/state.db
+    volumes:
+      - state:/data
     ports:
       - "127.0.0.1:${HOST_PORT:-8026}:8000"
     restart: unless-stopped
@@ -24,3 +27,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  state:

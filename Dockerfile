@@ -33,7 +33,9 @@ ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # Only the builder needs pip; its global vendored packages are absent from production.
 RUN rm -rf /usr/local/lib/python3.14/site-packages/pip \
     /usr/local/lib/python3.14/site-packages/pip-*.dist-info \
-    && adduser -S -D -u 10001 appuser
+    && adduser -S -D -u 10001 appuser \
+    && mkdir -m 0700 /data \
+    && chown 10001 /data
 USER 10001
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \

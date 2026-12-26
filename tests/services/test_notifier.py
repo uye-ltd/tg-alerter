@@ -7,7 +7,7 @@ import pytest
 
 from app.services.alerts import Alert, AlertGroup, AlertStatus
 from app.services.errors import DeliveryError, EditRejectedError
-from app.services.notifier import MAX_GROUPS, AlertNotifier
+from app.services.notifier import MAX_GROUPS, AlertNotifier, DeliveryStore
 from app.services.readiness import Readiness
 
 INTERVAL: Final[float] = 100.0
@@ -46,7 +46,11 @@ class Gateway:
 class Chat:
     """A notifier with an in-memory gateway and a manual clock."""
 
-    def __init__(self, max_groups: int = MAX_GROUPS) -> None:
+    def __init__(
+        self,
+        max_groups: int = MAX_GROUPS,
+        store: DeliveryStore | None = None,
+    ) -> None:
         self.gateway = Gateway()
         self.now = 1000.0
         self.notifier = AlertNotifier(
@@ -54,6 +58,7 @@ class Chat:
             remind_interval=INTERVAL,
             max_groups=max_groups,
             clock=lambda: self.now,
+            store=store,
         )
 
     @property
