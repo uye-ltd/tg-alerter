@@ -1,6 +1,6 @@
 # tg-alerter
 
-Receives Grafana alert webhooks and posts them to one Telegram chat.
+Receives Grafana alert webhooks and posts them to one Telegram chat, and takes short messages of other services.
 
 - One message per alert group (`groupKey`). Changes and resolution edit that message; resolved alerts are struck through and marked ✅. A group that fires again after resolving gets a new message.
 - Telegram does not notify about edits, so new alerts in a group and the resolution of the whole group are also announced in a reply.
@@ -21,6 +21,7 @@ Receives Grafana alert webhooks and posts them to one Telegram chat.
 | --- | --- |
 | `POST /grafana` | Grafana webhook, authenticated with `Authorization: Bearer <secret>` |
 | `POST /heartbeat` | Ping the external monitor while Telegram is reachable; same authentication, body ignored |
+| `POST /messages` | A message of another service, behind `TG_ALERTER_MESSAGES_SECRET`; see [Messages](#messages) |
 | `GET /live` | Process liveness |
 | `GET /ready` | Telegram accepted the token and returned the chat (`getChat`) at the last check (cached for `TG_ALERTER_READINESS_CACHE_TTL` seconds); it does not prove the right to post there |
 | `GET /metrics` | Prometheus metrics |
@@ -66,6 +67,37 @@ receivers:
 Put the route before any route that also matches `Watchdog`, so that the alert is not posted to the chat.
 
 A ping shows that the chain up to the service works and that `getChat` succeeded within the last `TG_ALERTER_READINESS_CACHE_TTL` seconds. It does not show that the bot may post in the chat (for example, a channel where it is no longer an administrator), and a public chat can be read by a bot that has left it.
+
+## Messages
+
+For notices that are not alerts, as "a long job has finished". The route exists only when `TG_ALERTER_MESSAGES_SECRET` is set.
+
+```bash
+curl -i http://127.0.0.1:8000/messages \
+  -H "Authorization: Bearer $TG_ALERTER_MESSAGES_SECRET" \
+  -H 'Content-Type: application/json' \
+  -d '{"key": "1f0c", "title": "Job finished", "text": "All went well.", "url": "https://app.example.com/jobs/1", "silent": true}'
+```
+
+| Field | Rules |
+| --- | --- |
+| `key` | Required, up to 128 characters. A key that was posted is not posted again, whatever comes with it |
+| `title` | Required, up to 200 characters; shown in bold |
+| `text` | Up to 2000 characters, plain; escaped for Telegram |
+| `url` | Optional https URL without credentials, up to 500 characters; shown as "Open" |
+| `silent` | `true` posts without sound; default `false` |
+
+Other fields and control characters except line breaks and tabs are refused. The body is at most 16 KiB.
+
+| Answer | Meaning |
+| --- | --- |
+| 200 `sent` or `duplicate` | Done |
+| 400, 413 | This body will never be accepted |
+| 401 | Wrong secret |
+| 404 | No secret is set |
+| 502, 503 with `Retry-After` | Telegram failed or limits the rate, or 20 messages were posted within a minute: send again later with the same key |
+
+The latest 1000 keys are kept in memory, so a repeat after a restart is posted again.
 
 ## Run
 
@@ -125,6 +157,12 @@ Optional. The URL is a secret: anyone who has it can keep the check green.
 4. To rotate a leaked URL, create a new check or a new ping URL, update the value, restart and delete the old one.
 
 Keep `.env` and secrets untracked.
+
+### `TG_ALERTER_MESSAGES_SECRET`
+
+1. Generate another one with `openssl rand -hex 32`; it must differ from the webhook secret.
+2. Set it for the service and for the service that posts to `http://tg-alerter:8000/messages`.
+3. To rotate it, change both sides.
 
 ## Try it
 

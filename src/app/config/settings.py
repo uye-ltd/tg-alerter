@@ -1,10 +1,10 @@
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, Self
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     )
     webhook_secret: SecretStr = Field(
         description="Bearer secret that Grafana sends; at least 16 printable ASCII characters",
+    )
+    messages_secret: SecretStr | None = Field(
+        default=None,
+        description="Bearer secret of the services that post to POST /messages, unlike the webhook "
+        "secret; the endpoint answers 404 when unset",
     )
     http_host: str = Field(default="127.0.0.1", description="Host of the HTTP server")
     http_port: int = Field(default=8000, ge=1, le=65535, description="Port of the HTTP server")
@@ -112,13 +117,16 @@ class Settings(BaseSettings):
         description="Seconds to reuse the last readiness result",
     )
 
-    @field_validator("webhook_secret")
+    @field_validator("webhook_secret", "messages_secret")
     @classmethod
-    def validate_secret(cls, value: SecretStr) -> SecretStr:
+    def validate_secret(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
         """Reject secrets that are short or cannot travel in an HTTP header."""
+        if value is None:
+            return None
         secret = value.get_secret_value()
         if len(secret) < MIN_SECRET_LENGTH or not all("!" <= char <= "~" for char in secret):
-            raise ValueError("TG_ALERTER_WEBHOOK_SECRET must be 16+ printable ASCII, no spaces")
+            name = f"{ENV_PREFIX}{str(info.field_name).upper()}"
+            raise ValueError(f"{name} must be 16+ printable ASCII, no spaces")
         return value
 
     @field_validator("heartbeat_url")
@@ -140,6 +148,16 @@ class Settings(BaseSettings):
                 "TG_ALERTER_TIMEZONE must be an IANA time zone name, such as Europe/Berlin"
             ) from None
         return value
+
+    @model_validator(mode="after")
+    def keep_secrets_apart(self) -> Self:
+        """Reject one secret for both endpoints: a sender of messages must not fake alerts."""
+        secret = self.messages_secret
+        if secret is not None and secret.get_secret_value() == (
+            self.webhook_secret.get_secret_value()
+        ):
+            raise ValueError("TG_ALERTER_MESSAGES_SECRET must differ from the webhook secret")
+        return self
 
     @property
     def resolved_log_format(self) -> Literal["json", "console"]:

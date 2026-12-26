@@ -245,14 +245,14 @@ layers = ["app.main", "app.api", "app.container", "app.infra", "app.services | a
 name = "API modules layers"
 type = "layers"
 containers = ["app.api"]
-layers = ["routes", "schemas"]
+layers = ["messages | routes", "schemas"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
 name = "Service modules layers"
 type = "layers"
 containers = ["app.services"]
-layers = ["heartbeat | presses", "readiness | notifier", "rendering", "marks", "alerts | errors"]
+layers = ["heartbeat | presses", "messages | readiness | notifier", "rendering", "marks", "alerts | errors"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

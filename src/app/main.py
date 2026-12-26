@@ -10,6 +10,7 @@ from aiogram.client.telegram import TelegramAPIServer
 from aiohttp import web
 from opentelemetry import trace
 
+from app.api.messages import add_message_route
 from app.api.routes import create_http_app
 from app.config import Settings, load_settings
 from app.container import AppContainer
@@ -20,6 +21,7 @@ from app.infra.storage import SqliteDeliveryStore
 from app.infra.telegram import TelegramGateway
 from app.infra.updates import UpdatePoller
 from app.services.heartbeat import Heartbeat
+from app.services.messages import NoteRelay
 from app.services.notifier import AlertNotifier
 from app.services.presses import ButtonPresses
 from app.services.readiness import Readiness
@@ -74,6 +76,8 @@ class AlerterApplication:
         )
         self._polling: asyncio.Task[Never] | None = None
         self.http = create_http_app(self.container)
+        if settings.messages_secret is not None:
+            add_message_route(self.http, NoteRelay(gateway), settings.messages_secret)
         self._runner: web.AppRunner | None = None
 
     async def start(self) -> None:

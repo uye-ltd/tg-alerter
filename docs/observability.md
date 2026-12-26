@@ -28,6 +28,7 @@ A heartbeat without a ping because Telegram is unreachable is counted, and the f
 | Metric | Labels | Meaning |
 | --- | --- | --- |
 | `tg_alerter_alerts_received_total` | `status` | Alerts in authenticated, valid webhooks |
+| `tg_alerter_messages_total` | `outcome` (`sent`, `duplicate`, `rejected`, `failed`) | Authenticated requests to `POST /messages` |
 | `tg_alerter_telegram_messages_total` | `outcome` (`sent`, `edited`, `reminded`, `failed`) | Telegram deliveries; an edit with its reply counts once as `edited`, and edits after button presses are not counted |
 | `tg_alerter_heartbeats_total` | `outcome` (`ok`, `telegram_unavailable`, `monitor_failed`) | Authenticated heartbeats while `TG_ALERTER_HEARTBEAT_URL` is set |
 

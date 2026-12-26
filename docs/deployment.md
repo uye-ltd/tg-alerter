@@ -26,3 +26,7 @@ The bot must have no webhook: `getUpdates` fails while one is set. Remove it wit
 The file contains alert content (labels, annotations, links and message texts) and the names of people who took alerts. It is created with mode 0600; protect its volume and backups accordingly.
 
 Database failures never block startup or delivery. The service logs the error type and continues in memory, and tries the database again on the next write. A record that could not be written keeps its previous value until that group is notified again, so a restart before then can repeat a reply. A corrupt database is moved to `<name>.corrupt`, replacing an earlier one, and a new database is started.
+
+## Messages of other services
+
+For `POST /messages` set `TG_ALERTER_MESSAGES_SECRET` and give the sending service a network shared with this one. The keys of posted messages stay in memory even with `TG_ALERTER_STATE_PATH`, so a repeat after a restart is posted again.

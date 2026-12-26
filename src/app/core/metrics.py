@@ -7,6 +7,11 @@ ALERTS_RECEIVED: Final[Counter] = Counter(
     "Alerts received from Grafana by status",
     ["status"],
 )
+MESSAGES: Final[Counter] = Counter(
+    "tg_alerter_messages_total",
+    "Authenticated requests to POST /messages by outcome",
+    ["outcome"],
+)
 TELEGRAM_MESSAGES: Final[Counter] = Counter(
     "tg_alerter_telegram_messages_total",
     "Telegram messages by outcome",

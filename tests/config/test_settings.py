@@ -138,3 +138,19 @@ def test_heartbeat_url_is_optional_and_secret(monkeypatch: pytest.MonkeyPatch) -
 
     assert loaded.heartbeat_url is not None
     assert "secret-check-id" not in repr(loaded)
+
+
+@pytest.mark.parametrize("secret", ["short", "test-secret-0123456789", "has a space 0123456789"])
+def test_a_messages_secret_is_long_clean_and_its_own(
+    monkeypatch: pytest.MonkeyPatch, secret: str
+) -> None:
+    monkeypatch.setenv("TG_ALERTER_BOT_TOKEN", "42:TEST")
+    monkeypatch.setenv("TG_ALERTER_CHAT_ID", "-100")
+    monkeypatch.setenv("TG_ALERTER_WEBHOOK_SECRET", "test-secret-0123456789")
+    monkeypatch.setenv("TG_ALERTER_MESSAGES_SECRET", secret)
+
+    with pytest.raises(ValidationError) as caught:
+        load_settings()
+
+    assert "TG_ALERTER_MESSAGES_SECRET" in str(caught.value)
+    assert secret not in str(caught.value)

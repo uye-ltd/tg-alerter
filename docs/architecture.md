@@ -61,6 +61,10 @@ The message of a firing group has the buttons "Take it", "Mute 1h" and "Mute til
 
 `Heartbeat` asks `Readiness` for its cached `getChat` result and, when it succeeds, calls the `Monitor` port. `HttpMonitor` sends one GET without following redirects, ignores proxy variables of the environment and gives up after 5 seconds, so an answer takes at most `TG_ALERTER_READINESS_TIMEOUT` plus 5 seconds. The cache (60 seconds by default) is short against a heartbeat every 5 minutes. Without `TG_ALERTER_HEARTBEAT_URL` there is no monitor client and `POST /heartbeat` answers 404.
 
+## Messages
+
+`POST /messages` takes a short message of another service: `api/messages.py` checks it, `services/messages.py` escapes and posts it once per key (the latest 1000, in memory), at most 20 a minute. It shares the gateway and the chat with the alerts and nothing else; its route and secret are apart from the webhook's.
+
 ## Errors
 
 | Error | Raised when | Response |
