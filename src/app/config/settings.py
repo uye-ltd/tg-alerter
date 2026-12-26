@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Final, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic.fields import FieldInfo
@@ -53,6 +54,10 @@ class Settings(BaseSettings):
         description="Seconds after the last sound before a repeated notification reminds about a "
         "firing critical alert; must be shorter than the sender's repeat_interval",
     )
+    timezone: str = Field(
+        default="UTC",
+        description="IANA time zone of the button that mutes until 09:00",
+    )
     state_path: Path | None = Field(
         default=None,
         description="SQLite file that keeps delivery state, including alert content, across "
@@ -97,6 +102,18 @@ class Settings(BaseSettings):
         secret = value.get_secret_value()
         if len(secret) < MIN_SECRET_LENGTH or not all("!" <= char <= "~" for char in secret):
             raise ValueError("TG_ALERTER_WEBHOOK_SECRET must be 16+ printable ASCII, no spaces")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        """Reject names that are missing from the time zone database."""
+        try:
+            ZoneInfo(value)
+        except KeyError, ValueError, OSError:
+            raise ValueError(
+                "TG_ALERTER_TIMEZONE must be an IANA time zone name, such as Europe/Berlin"
+            ) from None
         return value
 
     @property

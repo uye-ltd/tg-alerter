@@ -11,7 +11,7 @@ from pydantic import SecretStr
 from app.config import Settings
 from app.core.metrics import ALERTS_RECEIVED, TELEGRAM_MESSAGES
 from app.main import AlerterApplication, create_app
-from tests.fakes import FakeTelegram, alertmanager_webhook, fake_telegram, webhook
+from tests.fakes import FakeTelegram, alertmanager_webhook, fake_telegram, press, webhook
 
 
 @pytest.fixture
@@ -271,3 +271,75 @@ async def test_delivery_state_survives_an_application_restart(
         "sendMessage",
     ]
     assert "edited" in str(deliveries[1])
+
+
+async def test_pressed_button_marks_the_message(
+    caplog: pytest.LogCaptureFixture,
+    client: ClientSession,
+    telegram: FakeTelegram,
+) -> None:
+    await post(client, webhook())
+
+    telegram.push(press())
+    telegram.push(press("mute:morning", message_id=99))
+    answers = await telegram.wait_calls("answerCallbackQuery", 2)
+
+    assert [answer["text"] for answer in answers] == ["Taken", "This alert is no longer tracked"]
+    (edit,) = await telegram.wait_calls("editMessageText")
+    assert "👀 Taken by Ann &lt;Lee&gt;" in edit["text"]
+    assert "reply_markup" in edit
+    assert await post(client, webhook()) == (200, {"status": "unchanged"})
+    # The access log of the fake Bot API contains the token.
+    logs = str([record.msg for record in caplog.records if record.name.startswith("app.")])
+    assert "button_pressed" in logs
+    assert not any(text in logs for text in ("Ann", "Disk is full", "42:TEST"))
+
+
+async def test_application_starts_and_stops_while_telegram_is_down(
+    caplog: pytest.LogCaptureFixture,
+    settings: Settings,
+) -> None:
+    application = create_app(settings)
+    await application.start()
+    try:
+        async with ClientSession(f"http://127.0.0.1:{settings.http_port}") as session:
+            async with session.get("/live") as response:
+                assert response.status == 200
+            async with session.get("/ready") as response:
+                assert response.status == 503
+    finally:
+        await application.stop()
+
+    assert "42:TEST" not in caplog.text
+
+
+async def test_shutdown_during_a_press_keeps_it_for_the_next_start(
+    settings: Settings,
+    telegram: FakeTelegram,
+    tmp_path: Path,
+) -> None:
+    configured = settings.model_copy(
+        update={"telegram_api_url": telegram.url, "state_path": tmp_path / "state.db"}
+    )
+    headers = {"Authorization": f"Bearer {settings.webhook_secret.get_secret_value()}"}
+    base = f"http://127.0.0.1:{settings.http_port}"
+
+    first = create_app(configured)
+    await first.start()
+    async with ClientSession(base, headers=headers) as session:
+        await post(session, webhook())
+    # A flood limit holds the edit until the shutdown.
+    telegram.fail(429, "Too Many Requests", retry_after=5)
+    telegram.push(press())
+    await telegram.wait_calls("editMessageText")
+    await first.stop()
+
+    second = create_app(configured)
+    await second.start()
+    try:
+        await telegram.wait_calls("answerCallbackQuery")
+    finally:
+        await second.stop()
+
+    edits = await telegram.wait_calls("editMessageText", 2)
+    assert "Taken by Ann" in edits[-1]["text"]

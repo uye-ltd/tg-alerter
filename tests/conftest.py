@@ -43,6 +43,8 @@ def settings() -> Settings:
         bot_token=SecretStr("42:TEST"),
         chat_id=-100123,
         webhook_secret=SecretStr("test-secret-0123456789"),
+        # Nothing listens here, so an application without a fake finds Telegram down.
+        telegram_api_url=f"http://127.0.0.1:{free_port()}",
         http_port=free_port(),
     )
 

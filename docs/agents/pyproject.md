@@ -7,5 +7,6 @@
 - Import-linter contracts in `[tool.importlinter]` enforce the layer boundaries; update them when adding a module, a package, or a third-party dependency.
 - Add every new module to its package's exhaustive `layers` contract; derive the order from real imports and `lint-imports` feedback, not by loosening a contract.
 - Update the "Transitive dependencies are not imported directly" list from `uv.lock` when dependencies change: list the importable top-level names of packages that are not direct dependencies (skip namespace packages such as `opentelemetry` and `google`). A package promoted to a direct dependency leaves the list.
+- `tzdata` is a runtime dependency without an import: `zoneinfo` reads it, because the image has no system time zone database.
 - Use the project environment for tools. Do not install packages manually into `.venv`.
 - `[tool.mypy] files` lists only existing directories (mypy fails on a missing path).

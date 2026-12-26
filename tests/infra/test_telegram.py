@@ -46,20 +46,40 @@ async def test_silent_replies_survive_a_deleted_original() -> None:
     assert parameters["allow_sending_without_reply"] is True
 
 
+async def test_buttons_follow_the_message_and_carry_only_the_action() -> None:
+    async with fake_telegram() as telegram:
+        client, bot = gateway(telegram)
+        async with bot.session:
+            await client.send("new", silent=True, buttons=True)
+            await client.edit(1, "changed", buttons=True)
+            await client.edit(1, "resolved", buttons=False)
+            await client.send("reply", silent=True, reply_to=1)
+
+    sent, changed, *plain = (data for _, data in telegram.calls)
+    rows = json.loads(sent["reply_markup"])["inline_keyboard"]
+    assert [(button["text"], button["callback_data"]) for row in rows for button in row] == [
+        ("Take it", "ack"),
+        ("Mute 1h", "mute:1h"),
+        ("Mute till 09:00", "mute:morning"),
+    ]
+    assert changed["reply_markup"] == sent["reply_markup"]
+    assert all("reply_markup" not in data for data in plain)
+
+
 async def test_edit_errors_are_classified() -> None:
     async with fake_telegram() as telegram:
         client, bot = gateway(telegram)
         async with bot.session:
             telegram.fail(400, "Bad Request: message is not modified")
-            await client.edit(1, "same")
+            await client.edit(1, "same", buttons=False)
 
             telegram.fail(400, "Bad Request: message to edit not found")
             with pytest.raises(EditRejectedError):
-                await client.edit(1, "new")
+                await client.edit(1, "new", buttons=False)
 
             telegram.fail(403, "Forbidden: bot was kicked")
             with pytest.raises(DeliveryError, match="TelegramForbiddenError"):
-                await client.edit(1, "new")
+                await client.edit(1, "new", buttons=False)
 
 
 @pytest.mark.parametrize(

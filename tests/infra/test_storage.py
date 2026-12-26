@@ -13,7 +13,9 @@ from structlog.testing import capture_logs
 from app.infra.storage import SqliteDeliveryStore, encode
 from app.services.alerts import Alert, AlertGroup
 from app.services.errors import DeliveryError
+from app.services.marks import Marks
 from app.services.notifier import PostedMessage
+from app.services.presses import HOUR, ButtonPresses
 from tests.services.test_notifier import INTERVAL, Chat, alert, group, of
 
 opened: list[SqliteDeliveryStore] = []
@@ -69,6 +71,8 @@ def test_records_round_trip_in_a_private_file(tmp_path: Path) -> None:
         text=None,
         last_sound=1.5,
         group=AlertGroup(key="k\ud800", status="resolved", alerts=(full,), truncated=2),
+        pending=group("resolved", key="k\ud800"),
+        marks=Marks(taken_by="Ann \ud800", taken=frozenset({"f", "g"}), muted={"f": 2.5}),
     )
     store = open_store(path)
 
@@ -103,6 +107,27 @@ async def test_reminder_timing_survives_a_restart(tmp_path: Path) -> None:
     assert await second.notifier.notify(firing) == "unchanged"
     second.now += 1
     assert await second.notifier.notify(firing) == "reminded"
+
+
+async def test_marks_survive_a_restart(tmp_path: Path) -> None:
+    path = tmp_path / "state.db"
+    taken, muted = of(alert(critical=True)), of(alert(critical=True), key="b")
+    first = restarted(path)
+    await first.notifier.notify(taken)
+    await first.notifier.notify(muted)
+    presses = ButtonPresses(first.notifier, UTC, clock=lambda: first.now)
+    await presses.press(1, "ack", "Ann")
+    await presses.press(2, "mute:1h", "Ann")
+
+    second = restarted(path, first)
+    second.now += HOUR - 1
+    assert await second.notifier.notify(taken) == "unchanged"
+    assert await second.notifier.notify(muted) == "unchanged"
+
+    second.now += 1
+    assert await second.notifier.notify(taken) == "unchanged"
+    assert await second.notifier.notify(muted) == "edited"
+    assert "Still firing" in second.last.text
 
 
 async def test_interrupted_delivery_is_repeated_after_a_restart(tmp_path: Path) -> None:
@@ -176,6 +201,19 @@ def test_undecodable_records_are_skipped(
         assert keys(path) == ["good"]
 
     assert [log["event"] for log in logs] == ["state_record_skipped"]
+
+
+def test_records_from_before_the_buttons_are_loaded(tmp_path: Path) -> None:
+    path = tmp_path / "state.db"
+    store = open_store(path)
+    store.save(record())
+    store.close()
+    document = json.loads(encode(record()))
+    del document["marks"], document["pending"]
+    with closing(sqlite3.connect(path, autocommit=True)) as database:
+        database.execute("UPDATE delivery SET document = ?", (json.dumps(document),))
+
+    assert open_store(path).load() == [record()]
 
 
 def test_unknown_fields_are_ignored(tmp_path: Path) -> None:

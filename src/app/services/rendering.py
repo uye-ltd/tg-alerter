@@ -5,10 +5,12 @@ from typing import Final
 from urllib.parse import urlsplit
 
 from app.services.alerts import Alert, AlertGroup, duration
+from app.services.marks import NO_MARKS, Marks
 
 # Telegram's limit applies to the parsed text; measuring the markup as well stays below it.
 MESSAGE_LIMIT: Final[int] = 4096
 NAME_LIMIT: Final[int] = 100
+PERSON_LIMIT: Final[int] = 64
 SUMMARY_LIMIT: Final[int] = 300
 DESCRIPTION_LIMIT: Final[int] = 600
 LABEL_LIMIT: Final[int] = 100
@@ -140,14 +142,35 @@ def _group_header(group: AlertGroup, alerts: Sequence[Alert]) -> str:
     return f"{icon} {_names(alerts)} · {summary}"
 
 
+def _share(count: int, total: int) -> str:
+    return "" if count == total else f" ({count} of {total} firing alerts)"
+
+
+def _marks(group: AlertGroup, marks: Marks) -> list[str]:
+    """Show who took the firing alerts and until when they are muted."""
+    firing = group.firing
+    lines = []
+    if taken := sum(marks.is_taken(alert) for alert in firing):
+        name = _clean_line(marks.taken_by, PERSON_LIMIT) or "someone"
+        lines.append(f"👀 Taken by {name}{_share(taken, len(firing))}")
+    if ends := [marks.muted[alert.identity] for alert in firing if marks.is_muted(alert)]:
+        # The earliest end, because an alert can sound after it.
+        until = _time(datetime.fromtimestamp(min(ends), UTC))
+        lines.append(f"🔇 Muted until {until}{_share(len(ends), len(firing))}")
+    return lines
+
+
 def _footer(omitted: int) -> list[str]:
     if not omitted:
         return []
     return [f"… and {omitted} more alert{'s' if omitted > 1 else ''}"]
 
 
-def render(group: AlertGroup) -> str:
-    """Format an alert group as one Telegram HTML message within the length limit."""
+def render(group: AlertGroup, marks: Marks = NO_MARKS) -> str:
+    """Format an alert group as one Telegram HTML message within the length limit.
+
+    The marks must be current: expired mutes are shown as they are.
+    """
     alerts = sorted(
         group.alerts,
         key=lambda alert: (
@@ -158,11 +181,12 @@ def render(group: AlertGroup) -> str:
         ),
     )
     if len(alerts) == 1 and not group.truncated:
-        message = f"{_headline(alerts[0])}\n{_details(alerts[0])}"
-        return message if _fits([message]) else _headline(alerts[0])
+        top = "\n".join([_headline(alerts[0]), *_marks(group, marks)])
+        message = f"{top}\n{_details(alerts[0])}"
+        return message if _fits([message]) else top
 
     named = len({_name(alert) for alert in alerts}) > 1
-    parts = [_group_header(group, alerts)]
+    parts = ["\n".join([_group_header(group, alerts), *_marks(group, marks)])]
     for alert in alerts:
         headline = _headline(alert, named=named)
         block = f"{headline}\n{_details(alert)}"

@@ -1,4 +1,6 @@
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Final
 
@@ -24,6 +26,7 @@ def test_defaults_and_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert loaded.http_port == 8000
     assert loaded.message_thread_id is None
+    assert loaded.timezone == "UTC"
     assert loaded.remind_interval == 3 * 60 * 60
     assert loaded.resolved_log_format == "console"
     assert "42:TEST" not in repr(loaded)
@@ -50,6 +53,21 @@ def test_explicit_log_format_and_production_default(settings: Settings) -> None:
 def test_weak_webhook_secrets_are_rejected(secret: str) -> None:
     with pytest.raises(ValidationError, match="TG_ALERTER_WEBHOOK_SECRET"):
         Settings(bot_token=SecretStr("42:TEST"), chat_id=1, webhook_secret=SecretStr(secret))
+
+
+@pytest.mark.parametrize("name", ["", "Mars/Olympus", "../etc/passwd", "America"])
+def test_unknown_time_zones_are_rejected(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    set_required(monkeypatch)
+    monkeypatch.setenv("TG_ALERTER_TIMEZONE", name)
+
+    with pytest.raises(ValidationError, match="TG_ALERTER_TIMEZONE must be an IANA"):
+        load_settings()
+
+
+def test_time_zones_come_from_the_package_without_a_system_database() -> None:
+    code = "import zoneinfo; zoneinfo.reset_tzpath(()); zoneinfo.ZoneInfo('Europe/Berlin')"
+
+    subprocess.run([sys.executable, "-I", "-c", code], check=True)  # noqa: S603
 
 
 @pytest.mark.parametrize(

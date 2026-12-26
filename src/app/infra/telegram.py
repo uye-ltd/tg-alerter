@@ -10,11 +10,29 @@ from aiogram.exceptions import (
     TelegramBadRequest,
     TelegramRetryAfter,
 )
-from aiogram.types import LinkPreviewOptions, ReplyParameters
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LinkPreviewOptions,
+    ReplyParameters,
+)
 
 from app.services.errors import DeliveryError, EditRejectedError
+from app.services.presses import Action
 
 NO_PREVIEW: Final[LinkPreviewOptions] = LinkPreviewOptions(is_disabled=True)
+
+
+def _button(text: str, action: Action) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=action)
+
+
+BUTTONS: Final[InlineKeyboardMarkup] = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [_button("Take it", "ack")],
+        [_button("Mute 1h", "mute:1h"), _button("Mute till 09:00", "mute:morning")],
+    ]
+)
 
 
 @final
@@ -35,8 +53,15 @@ class TelegramGateway:
         self._request_timeout = request_timeout
         self._max_retry_wait = max_retry_wait
 
-    async def send(self, text: str, *, silent: bool, reply_to: int | None = None) -> int:
-        """Post a message, optionally as a reply, and return its ID."""
+    async def send(
+        self,
+        text: str,
+        *,
+        silent: bool,
+        buttons: bool = False,
+        reply_to: int | None = None,
+    ) -> int:
+        """Post a message, optionally with action buttons or as a reply, and return its ID."""
         reply_parameters = None
         if reply_to is not None:
             # A reply must arrive even when the original message was deleted.
@@ -51,6 +76,7 @@ class TelegramGateway:
                     chat_id=self._chat_id,
                     message_thread_id=self._message_thread_id,
                     reply_parameters=reply_parameters,
+                    reply_markup=BUTTONS if buttons else None,
                     disable_notification=silent,
                     text=text,
                     parse_mode=ParseMode.HTML,
@@ -62,13 +88,15 @@ class TelegramGateway:
             raise DeliveryError(error.message) from None
         return message.message_id
 
-    async def edit(self, message_id: int, text: str) -> None:
-        """Replace the text of an earlier message."""
+    async def edit(self, message_id: int, text: str, *, buttons: bool) -> None:
+        """Replace the text of an earlier message and show or remove its buttons."""
         try:
             await self._call(
                 lambda: self._bot.edit_message_text(
                     chat_id=self._chat_id,
                     message_id=message_id,
+                    # Telegram removes the buttons when an edit omits them.
+                    reply_markup=BUTTONS if buttons else None,
                     text=text,
                     parse_mode=ParseMode.HTML,
                     link_preview_options=NO_PREVIEW,

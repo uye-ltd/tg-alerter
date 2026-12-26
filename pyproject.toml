@@ -21,6 +21,7 @@ dependencies = [
     "opentelemetry-api>=1.45.1",
     "opentelemetry-sdk>=1.45.1",
     "opentelemetry-exporter-otlp-proto-http>=1.45.1",
+    "tzdata>=2026.6",
 ]
 
 [project.urls]
@@ -250,7 +251,7 @@ exhaustive = true
 name = "Service modules layers"
 type = "layers"
 containers = ["app.services"]
-layers = ["readiness | notifier", "rendering", "alerts | errors"]
+layers = ["readiness | presses", "notifier", "rendering", "marks", "alerts | errors"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -264,7 +265,7 @@ exhaustive = true
 name = "Infrastructure modules layers"
 type = "layers"
 containers = ["app.infra"]
-layers = ["storage | telegram"]
+layers = ["storage | telegram | updates"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

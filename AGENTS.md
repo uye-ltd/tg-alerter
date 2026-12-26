@@ -1,6 +1,6 @@
 # AGENTS.md
 
-A service that receives Grafana alert webhooks on aiohttp and posts them to one Telegram chat, using Aiogram's `Bot` as the API client. It only sends.
+A service that receives Grafana alert webhooks on aiohttp and posts them to one Telegram chat, using Aiogram's `Bot` as the API client. It long-polls only for presses of the buttons under its messages; it has no commands and no Dispatcher.
 
 Distribution name: `tg-alerter` | Python package: `app` | Environment prefix: `TG_ALERTER_`
 
@@ -45,8 +45,8 @@ If the default uv cache is not writable (for example, in an agent sandbox) and d
 main      src/app/main.py        create_app(): bot client and aiohttp server, startup and shutdown
 container src/app/container.py   per-application services and tracer
 api       src/app/api/           webhook models, authentication, routes
-infra     src/app/infra/         Telegram and SQLite adapters for service ports
-services  src/app/services/      delivery rules, rendering, readiness, errors, ports
+infra     src/app/infra/         Telegram and SQLite adapters for service ports, polling
+services  src/app/services/      delivery and button rules, rendering, readiness, errors, ports
 config    src/app/config/        Pydantic Settings, TG_ALERTER_* loading
 core      src/app/core/          logging, metrics, optional tracing
 ```
@@ -57,10 +57,11 @@ Dependencies follow HTTP interface → services ← infrastructure. See [docs/ar
 
 - Do not lower coverage thresholds, disable checks, relax import-linter contracts, or add lint and type suppressions solely to pass CI. Explain necessary suppressions at the affected line.
 - A repeated identical payload produces no message, except a reminder about a firing critical alert once `TG_ALERTER_REMIND_INTERVAL` has passed since the last sound.
-- Only critical alerts, new or in reminders, notify with sound.
+- Only critical alerts, new or in reminders, notify with sound, and only while nobody muted them. Muting never hides a message.
 - A failed delivery answers with a non-2xx status and leaves the group state unchanged.
-- An external outage affects `/ready`, not `/live` or process startup.
-- Tokens, secrets and alert content stay out of logs.
+- An external outage affects `/ready`, not `/live` or process startup; polling recovers by itself.
+- Only one process may poll a bot: never add a second `getUpdates` consumer or a webhook.
+- Tokens, secrets, alert content and names of people stay out of logs.
 - Tests never call Telegram; they use the loopback fake in `tests/fakes.py`.
 - Code, docs, comments, and commit messages are in English.
 

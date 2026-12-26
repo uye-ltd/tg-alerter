@@ -19,6 +19,7 @@ class Sent:
     text: str
     silent: bool
     reply_to: int | None
+    buttons: bool = False
 
 
 @final
@@ -26,20 +27,31 @@ class Gateway:
     def __init__(self) -> None:
         self.sent: list[Sent] = []
         self.edited: list[tuple[int, str]] = []
+        # Whether the last edit left the buttons in place.
+        self.edited_buttons = False
         self.send_error: Exception | None = None
         self.edit_error: Exception | None = None
 
-    async def send(self, text: str, *, silent: bool, reply_to: int | None = None) -> int:
+    async def send(
+        self,
+        text: str,
+        *,
+        silent: bool,
+        buttons: bool = False,
+        reply_to: int | None = None,
+    ) -> int:
         await asyncio.sleep(0)
         if self.send_error is not None:
             raise self.send_error
-        self.sent.append(Sent(text, silent, reply_to))
+        self.sent.append(Sent(text, silent, reply_to, buttons))
         return len(self.sent)
 
-    async def edit(self, message_id: int, text: str) -> None:
+    async def edit(self, message_id: int, text: str, *, buttons: bool) -> None:
+        await asyncio.sleep(0)
         if self.edit_error is not None:
             raise self.edit_error
         self.edited.append((message_id, text))
+        self.edited_buttons = buttons
 
 
 @final

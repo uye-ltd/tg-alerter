@@ -10,6 +10,7 @@ from typing import Final, final
 import structlog
 
 from app.services.alerts import Alert, AlertGroup, AlertStatus
+from app.services.marks import Marks
 from app.services.notifier import PostedMessage
 
 SCHEMA_VERSION: Final[int] = 1
@@ -73,6 +74,43 @@ def _decode_alert(value: object) -> Alert:
     )
 
 
+def _encode_group(group: AlertGroup) -> dict[str, object]:
+    return {
+        "key": group.key,
+        "status": group.status,
+        "alerts": [_encode_alert(alert) for alert in group.alerts],
+        "truncated": group.truncated,
+    }
+
+
+def _decode_group(value: object) -> AlertGroup:
+    data = _typed(value, dict)
+    return AlertGroup(
+        key=_typed(data["key"], str),
+        status=_status(data["status"]),
+        alerts=tuple(_decode_alert(alert) for alert in _typed(data["alerts"], list)),
+        truncated=_typed(data["truncated"], int),
+    )
+
+
+def _encode_marks(marks: Marks) -> dict[str, object]:
+    return {
+        "taken_by": marks.taken_by,
+        "taken": sorted(marks.taken),
+        "muted": dict(marks.muted),
+    }
+
+
+def _decode_marks(value: object) -> Marks:
+    data = _typed(value, dict)
+    muted = _typed(data["muted"], dict)
+    return Marks(
+        taken_by=_typed(data["taken_by"], str),
+        taken=frozenset(_typed(identity, str) for identity in _typed(data["taken"], list)),
+        muted={_typed(identity, str): _number(until) for identity, until in muted.items()},
+    )
+
+
 def encode(posted: PostedMessage) -> str:
     """Serialise a record to ASCII JSON."""
     return json.dumps(
@@ -80,12 +118,9 @@ def encode(posted: PostedMessage) -> str:
             "message_id": posted.message_id,
             "text": posted.text,
             "last_sound": posted.last_sound,
-            "group": {
-                "key": posted.group.key,
-                "status": posted.group.status,
-                "alerts": [_encode_alert(alert) for alert in posted.group.alerts],
-                "truncated": posted.group.truncated,
-            },
+            "group": _encode_group(posted.group),
+            "pending": None if posted.pending is None else _encode_group(posted.pending),
+            "marks": _encode_marks(posted.marks),
         }
     )
 
@@ -93,18 +128,17 @@ def encode(posted: PostedMessage) -> str:
 def decode(document: bytes) -> PostedMessage:
     """Read a record, ignoring unknown fields; raise when it cannot be understood."""
     data = _typed(json.loads(document), dict)
-    group = _typed(data["group"], dict)
     last_sound = data["last_sound"]
+    # Records written before the buttons have neither field.
+    pending = data.get("pending")
+    marks = data.get("marks")
     return PostedMessage(
         message_id=_typed(data["message_id"], int),
         text=None if data["text"] is None else _typed(data["text"], str),
         last_sound=None if last_sound is None else _number(last_sound),
-        group=AlertGroup(
-            key=_typed(group["key"], str),
-            status=_status(group["status"]),
-            alerts=tuple(_decode_alert(alert) for alert in _typed(group["alerts"], list)),
-            truncated=_typed(group["truncated"], int),
-        ),
+        group=_decode_group(data["group"]),
+        pending=None if pending is None else _decode_group(pending),
+        marks=Marks() if marks is None else _decode_marks(marks),
     )
 
 

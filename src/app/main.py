@@ -1,6 +1,7 @@
 import asyncio
 import signal
-from typing import final
+from typing import Never, final
+from zoneinfo import ZoneInfo
 
 import structlog
 from aiogram import Bot
@@ -16,7 +17,9 @@ from app.core.logging import configure_logging
 from app.core.telemetry import configure_tracing
 from app.infra.storage import SqliteDeliveryStore
 from app.infra.telegram import TelegramGateway
+from app.infra.updates import UpdatePoller
 from app.services.notifier import AlertNotifier
+from app.services.presses import ButtonPresses
 from app.services.readiness import Readiness
 
 
@@ -30,7 +33,7 @@ def create_bot(settings: Settings) -> Bot:
 
 @final
 class AlerterApplication:
-    """Own one bot client, delivery store and HTTP server."""
+    """Own one bot client, delivery store, HTTP server and polling task."""
 
     def __init__(self, settings: Settings, bot: Bot | None = None) -> None:
         self.settings = settings
@@ -53,11 +56,19 @@ class AlerterApplication:
             readiness=Readiness(gateway, settings.readiness_timeout, settings.readiness_cache_ttl),
             tracer=(self._provider or trace.NoOpTracerProvider()).get_tracer("app.api"),
         )
+        presses = ButtonPresses(self.container.notifier, ZoneInfo(settings.timezone))
+        self._poller = UpdatePoller(
+            self.bot,
+            chat_id=settings.chat_id,
+            press=presses.press,
+            request_timeout=settings.telegram_timeout,
+        )
+        self._polling: asyncio.Task[Never] | None = None
         self.http = create_http_app(self.container)
         self._runner: web.AppRunner | None = None
 
     async def start(self) -> None:
-        """Configure logging, restore delivery state and start serving HTTP."""
+        """Configure logging, restore delivery state, start serving HTTP and polling."""
         configure_logging(self.settings.log_level, self.settings.resolved_log_format)
         try:
             self.container.notifier.restore()
@@ -72,11 +83,17 @@ class AlerterApplication:
         except Exception:
             await self.stop()
             raise
+        self._polling = asyncio.create_task(self._poller.run())
         structlog.get_logger().info("application_started", port=self.settings.http_port)
 
     async def stop(self) -> None:
-        """Finish active requests and close owned resources."""
+        """Stop polling, finish active requests and close owned resources."""
         try:
+            if self._polling is not None:
+                self._polling.cancel()
+                # Unlike awaiting the task, this does not raise its cancellation.
+                await asyncio.wait([self._polling])
+                self._polling = None
             if self._runner is not None:
                 await self._runner.cleanup()
                 self._runner = None

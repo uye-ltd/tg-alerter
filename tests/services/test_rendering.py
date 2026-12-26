@@ -6,6 +6,7 @@ from typing import Final
 import pytest
 
 from app.services.alerts import Alert, AlertGroup, AlertStatus
+from app.services.marks import Marks
 from app.services.rendering import MESSAGE_LIMIT, render, render_resolved, render_update
 
 START: Final[datetime] = datetime(2026, 1, 1, tzinfo=UTC)
@@ -219,3 +220,30 @@ def test_update_reply_stays_within_the_limit() -> None:
 
     assert units(text) <= MESSAGE_LIMIT
     assert text.endswith(f"… and {9 - text.count('New:')} more alerts")
+
+
+@pytest.mark.parametrize("count", [1, 100])
+def test_marks_fit_into_the_message_limit(count: int) -> None:
+    alerts = [
+        alert(name="&" * 200, summary="'" * 600, description="<" * 900, fingerprint=str(index))
+        for index in range(count)
+    ]
+    firing = group(*alerts)
+    marks = Marks().take(firing, '"' * 500).mute(firing, START.timestamp())
+
+    text = render(firing, marks)
+
+    assert units(text) <= MESSAGE_LIMIT
+    assert text.splitlines()[1:3] == [
+        f"👀 Taken by {'&quot;' * 63}…",
+        f"🔇 Muted until {START_TAG}",
+    ]
+
+
+def test_different_mutes_show_the_earliest_end() -> None:
+    first, second = alert(fingerprint="1"), alert(fingerprint="2")
+    until = START.timestamp()
+    marks = Marks(muted={"1": until + 60, "2": until, "gone": until - 60})
+
+    assert f"\n🔇 Muted until {START_TAG}\n" in render(group(first, second), marks)
+    assert "Muted" not in render(group(resolved(first), status="resolved"), marks)
